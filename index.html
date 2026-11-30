@@ -910,7 +910,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
     <div class="ops-datalink">
       <span>// DATA LINK</span>
       <span>LAST SYNC: <b id="opsLastSync">--:--:--</b></span>
-      <span>POLL: 30s</span>
+      <span>POLL: 2m</span>
       <button id="btnOpsRefetch">&#8635; REFETCH</button>
     </div>
 
@@ -5871,7 +5871,14 @@ async function removeHoldEntry(holdId){
 const STUCK_HOURS_KEY = 'stuck-hours-v1';
 let stuckCheckedAt = 0, stuckLatest = null;
 let stuckOnFloor = null;   // serials in the Count tab's "Stuck at" lists
+// Background downloads only when someone can see the result: every floor computer and the TV share
+// one Apps Script, so hidden polling made real work (serial saves, scans) wait in line behind it.
+function appInUse(){ const home = document.getElementById('entryScreen'); return !document.hidden && !(home && !home.classList.contains('hidden')); }   // window in front, start screen not covering it
+function settingsVisible(){ const t = document.getElementById('view-settings'); return !!(t && t.classList.contains('active')) && !document.hidden; }
+let stuckStale = true;
 async function refreshStuckUnits(useCached){
+  if(!settingsVisible()){ stuckStale = true; return; }   // the stuck list only shows in Settings
+  if(stuckStale){ useCached = false; stuckStale = false; }
   const cfg = sheetConfig();
   const body = document.getElementById('stuckBody');
   if(!cfg.url || !cfg.token){ body.innerHTML = '<div class="hint">No sheet connection.</div>'; return; }
@@ -5931,9 +5938,9 @@ document.getElementById('stuckBody').addEventListener('click', e => {
   const sel = document.getElementById('stuckHours');
   sel.value = localStorage.getItem(STUCK_HOURS_KEY) || '4';
   sel.addEventListener('change', () => { localStorage.setItem(STUCK_HOURS_KEY, sel.value); refreshStuckUnits(true); });
-  setInterval(() => { refreshHolds(); }, 3 * 60 * 1000);   // holds first, then stuck (refreshHolds triggers it)
+  setInterval(() => { if(appInUse()) refreshHolds(); }, 3 * 60 * 1000);   // holds first, then stuck (refreshHolds triggers it; it only downloads in Settings)
   setTimeout(refreshHolds, 3000);   // loads holds, then the stuck list
-  setInterval(() => refreshStuckUnits(false), 3 * 60 * 1000);
+  setInterval(() => { if(settingsVisible()) refreshStuckUnits(false); }, 3 * 60 * 1000);
 })();
 
 // =====================================================================
@@ -6437,7 +6444,7 @@ async function ggOnOpen(){
   await ggLoadConfig();
   ggShowSub(ggSub === 'serials' && !engineerUnlocked ? 'status' : ggSub);
   clearInterval(ggTimer);
-  ggTimer = setInterval(() => { if(lastActiveTab === 'gimbal' && ggSub === 'status') ggRefreshStatus(); }, 60000);
+  ggTimer = setInterval(() => { if(lastActiveTab === 'gimbal' && ggSub === 'status' && appInUse()) ggRefreshStatus(); }, 60000);
 }
 document.getElementById('tabBtnGimbal').addEventListener('click', () => switchTab('gimbal'));
 document.querySelectorAll('[data-ggsub]').forEach(b => b.addEventListener('click', () => ggShowSub(b.dataset.ggsub)));
@@ -6574,7 +6581,8 @@ function ggLocalReady(sn){   // finished all its stations and not inside anythin
   if(!x || !x.last || !N || ggLocal.parentOf[sn]) return false;
   return (x.last.event === 'MoveOut' && x.last.st >= N) || (x.last.event === 'MoveIn' && x.last.st > N && x.maxDone >= N);
 }
-setInterval(() => { const c = sheetConfig(); if(ggConfigLoaded && c.url && c.token && !connDown) ggPullLocal(); }, 2 * 60 * 1000);
+let ggLastUsedAt = 0;   // last time someone used the Gimbal Line on this computer
+setInterval(() => { const c = sheetConfig(); if(ggConfigLoaded && c.url && c.token && !connDown && appInUse() && (lastActiveTab === 'gimbal' || Date.now() - ggLastUsedAt < 15 * 60000)) ggPullLocal(); }, 2 * 60 * 1000);
 function ggActiveLinks(linkRows){   // {parentOf, partsOf}
   const parentOf = {}, partsOf = {};
   (linkRows || []).slice(1).forEach(r => {
@@ -6910,6 +6918,7 @@ async function ggScan(raw){
   // while a parent's link form is open, scanning a part puts it in the form (supplier serials included)
   if(ggKitParent && sn !== ggKitParent && ggStyleOf(sn) !== ggStyleOf(ggKitParent) && !(ggOurs(sn) && ggKitFor(ggStyleOf(sn)) && !ggKitNeeds[ggStyleOf(sn)])){ msg.textContent = ''; ggKitAdd(sn); return; }
   const auto = document.getElementById('ggAutoDetect').checked;
+  ggLastUsedAt = Date.now();
   if(auto && !ggKitParent){ const pr = ggPredict(sn); if(pr){ ggApplyInstant(sn, pr, person); return; } }
   if(saveQueueHas(sn)){ msg.textContent = 'Saving the previous scan of ' + sn + ' first\u2026'; await saveQueueDrain(sn); }
   msg.textContent = 'Checking ' + sn + '\u2026';
@@ -7516,7 +7525,7 @@ async function hsRefreshStatus(){
   finally{ hsStatusBusy = false; }
 }
 document.getElementById('btnHsRefresh').addEventListener('click', hsRefreshStatus);
-hsStatusTimer = setInterval(() => { if(lastActiveTab === 'hsstatus' && !document.hidden) hsRefreshStatus(); }, 60000);
+hsStatusTimer = setInterval(() => { if(lastActiveTab === 'hsstatus' && appInUse()) hsRefreshStatus(); }, 60000);
 
 
 // =====================================================================
@@ -8205,6 +8214,7 @@ document.querySelector('.shark-badge').addEventListener('click', () => {
 });
 document.getElementById('btnSettingsBack').addEventListener('click', closeSettings);
 function openSettings(){
+  setTimeout(() => { stuckStale = true; refreshStuckUnits(false); }, 300);   // the stuck list loads when Settings opens
   document.getElementById('tab-serial').classList.remove('active');
   document.getElementById('tab-shipping').classList.remove('active');
   document.getElementById('tab-scanout').classList.remove('active');
@@ -8753,7 +8763,7 @@ function setOpsLastSync(){
   const refetchBtn = document.getElementById('btnOpsRefetch');
   if(refetchBtn) refetchBtn.addEventListener('click', (e) => { e.stopPropagation(); refreshHomeStats(true); });
   // real auto-poll — refreshes from the live sheet every 30s, matching the "POLL: 30s" label
-  setInterval(() => refreshHomeStats(true), 30000);
+  setInterval(() => { const home = document.getElementById('entryScreen'); if(home && !home.classList.contains('hidden') && !document.hidden) refreshHomeStats(true); }, 120000);
 })();
 
 async function refreshHomeStats(force){
