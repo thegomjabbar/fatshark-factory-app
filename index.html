@@ -6395,10 +6395,20 @@ function ggRoute(st){ return Array.isArray(ggCfg.routes[st]) ? ggCfg.routes[st] 
 function ggPartName(st){ return (ggCfg.names[st] || st) + ' (' + st + ')'; }
 function ggStationName(n, st){ st = st || ggPart; return 'Station ' + n + ' \u2014 ' + (ggRoute(st)[Number(n) - 1] || '?'); }
 function ggStyles(){ const k = x => { const n = Number(x.slice(2)); return isNaN(n) ? 100 : n; }; return Object.keys(ggCfg.routes).sort((a, b) => k(a) - k(b) || (a < b ? -1 : 1)); }
-async function ggTab(name){
-  try{ return (await sheetPost({action: 'getFullSheet', sheet: name})).rows || []; }
-  catch(e){ if(/not found/i.test(e.message)) return []; throw e; }
+// Whole gimbal tabs, remembered with the time they were loaded. maxAge (ms): reuse a copy that is
+// at most that old (Unit history opens instantly from what Line status / the 2-minute pull loaded).
+const ggTabCache = {};
+async function ggTab(name, maxAge){
+  const c = ggTabCache[name];
+  if(maxAge && c && Date.now() - c.at < maxAge) return c.rows;
+  let rows;
+  try{ rows = (await sheetPost({action: 'getFullSheet', sheet: name})).rows || []; }
+  catch(e){ if(/not found/i.test(e.message)) rows = []; else throw e; }
+  ggTabCache[name] = {rows: rows, at: Date.now()};
+  return rows;
 }
+function ggTabAge(name){ const c = ggTabCache[name]; return c ? Date.now() - c.at : Infinity; }
+function ggTabInvalidate(){ Array.from(arguments).forEach(n => { delete ggTabCache[n]; }); }
 async function ggLoadConfig(){
   try{ const r = await sheetPost({action: 'getGimbalConfig'}); if(r && r.routes){ ggCfg = {parent: r.parent, linkStation: r.linkStation, names: r.names || {}, routes: r.routes, needs: r.needs || {}, kits: r.kits || {}, examples: r.examples || {}}; ggEd = ggEdFrom(r); ggConfigLoaded = true; } }catch(e){}
   ['ggParentName1', 'ggParentName2'].forEach(id => { const el = document.getElementById(id); if(el) el.textContent = ggCfg.names[ggCfg.parent] || ggCfg.parent; });
@@ -6468,6 +6478,7 @@ function ggOpenReadyList(st){
     try{
       const r = await sheetPost({action: 'gimbalRemoveUnit', serial: sn, person: who, reason: why});
       if(r.status !== 'ok') throw new Error(r.message || 'Not removed.');
+      ggTabInvalidate('GimbalLog', 'GimbalSerials');
       ggReadyLists[st] = (ggReadyLists[st] || []).filter(x => x.sn !== sn);
       if(ggLocal){ const x = ggLocal.info[sn] = ggLocal.info[sn] || {last: null, maxDone: 0}; x.last = {event: 'Removed', st: 0}; x.t = Date.now(); }
       const row = ov.querySelector('[data-rl-row="' + sn + '"]'); if(row) row.remove();
@@ -6482,6 +6493,7 @@ function ggOpenReadyList(st){
     try{
       const r = await sheetPost({action: 'gimbalUnlinkPart', linkId: b.dataset.rlUnlink, person: who, reason: why});
       if(r.status !== 'ok') throw new Error(r.message || 'Not unlinked.');
+      ggTabInvalidate('GimbalLinks');
       ggReadyAct.partsOf[unit] = (ggReadyAct.partsOf[unit] || []).filter(x => x.sn !== part);
       if(ggLocal) delete ggLocal.parentOf[part];
       b.parentElement.remove();
@@ -6521,6 +6533,8 @@ function ggLocalNote(sn, event, st){   // this computer's own scans, applied str
   if(!ggLocal || !sn || !st) return;
   const x = ggLocal.info[sn] = ggLocal.info[sn] || {last: null, maxDone: 0};
   x.last = {event: event, st: st}; x.t = Date.now(); if(event === 'MoveOut' && st > x.maxDone) x.maxDone = st;
+  // keep this computer's copy of GimbalLog (used by Unit history) up to date with its own scans
+  if(typeof ggTabCache !== 'undefined' && ggTabCache.GimbalLog) ggTabCache.GimbalLog.rows.push(['local', sn, event, (document.getElementById('ggPerson') || {}).value || '', 'Station #' + st, new Date(), '']);
 }
 // What a gimbal scan will do, from the local copy (auto mode only). null = ask the sheet and wait.
 function ggPredict(sn){
@@ -6844,6 +6858,7 @@ async function ggKitLinkAll(auto){
       const unit = ggKitParent, stName = r.stationName || ggRoute(ggStyleOf(unit))[(ggKitFor(ggStyleOf(unit)) || {linkStation: 1}).linkStation - 1] || 'the station';
       // the form shows the parts as linked straight from the reply (no reload)
       ggKitSlots.forEach(x => { if(x.sn && x.state !== 'linked'){ x.state = 'linked'; x.why = 'Linked'; ggKitInUse[x.sn] = unit; ggKitReady.delete(x.sn); if(ggLocal) ggLocal.parentOf[x.sn] = unit; } });
+      ggTabInvalidate('GimbalLinks');
       if(r.signedIn) ggLocalNote(unit, 'MoveIn', Number(r.targetStation));
       ggRenderKit();
       if(r.signedIn){
@@ -7682,16 +7697,23 @@ function locRowTime(pairs){
 
 // ---- Locate / Unit history for gimbal serials: the parent shows every linked part, and its
 // timeline can include each part's own history. A part shows the parent it went into. ----
-async function runGimbalLocate(serial, withParts){
+let ggLocateCurrent = '';
+async function runGimbalLocate(serial, withParts, revalidated){
   const msg = document.getElementById('locMsg'), out = document.getElementById('locResult');
+  const FRESH = 120000;   // reuse tabs loaded in the last 2 minutes, then check quietly (below)
+  ggLocateCurrent = serial;
   try{
     if(!ggConfigLoaded) await ggLoadConfig();
-    const [ggSerials, ggSent, ggLinks] = await Promise.all([locateTab('ggSerials'), ggTab('GimbalSentToWH'), ggTab('GimbalLinks')]);
+    const [ggSerials, ggSent, ggLinks] = await Promise.all([locateTab('ggSerials'), ggTab('GimbalSentToWH', FRESH), ggTab('GimbalLinks', FRESH)]);
+    const logCopy = ggTabAge('GimbalLog') < FRESH ? ggTabCache.GimbalLog.rows : null;
+    const seenAt = {links: ggLinks.length, sent: ggSent.length, log: logCopy ? logCopy.length : -1};
     const act = ggActiveLinks(ggLinks);
     const genRow = ggSerials.slice(1).find(r => locCell(r[4]).toUpperCase() === serial), linkRow = ggLinks.slice(1).find(r => locCell(r[2]).toUpperCase() === serial);
     const style = (genRow && locCell(genRow[1]).toUpperCase()) || (linkRow && locCell(linkRow[3]).toUpperCase()) || ggStyleOf(serial), route = ggRoute(style), N = route.length;
     const myKit = ggKitFor(style), isParent = !!myKit || !!(act.partsOf[serial] || []).length;
-    const evOf = async sn => ((await sheetPost({action: 'getGimbalSerialEvents', serial: sn})).events || [])
+    const evOf = async sn => (logCopy   // from the GimbalLog already on this computer, or ask the sheet
+      ? logCopy.slice(1).filter(r => locCell(r[1]).toUpperCase() === sn).map(r => ({event: r[2], person: r[3], station: r[4], dateTime: r[5], comment: r[6]}))
+      : ((await sheetPost({action: 'getGimbalSerialEvents', serial: sn})).events || []))
       .map(e => ({sn: sn, event: locCell(e.event), person: locCell(e.person), st: Number(stationNumberFromLabel(locCell(e.station)) || 0), t: locDate(e.dateTime), comment: locCell(e.comment)})).filter(e => e.t).sort((a, b) => a.t - b.t);
     const events = await evOf(serial);
     const gen = ggSerials.slice(1).find(r => locCell(r[4]).toUpperCase() === serial);
@@ -7760,6 +7782,13 @@ async function runGimbalLocate(serial, withParts){
         '<div class="loc-item" style="--c:' + i.c + ';"><div class="t">' + locFmt(i.t) + '</div><div class="h"><span class="loc-tag ' + i.tag + '">' + i.tagText + '</span>' + i.h + '</div>' + (i.d ? '<div class="d">' + i.d + '</div>' : '') + '</div>').join('') + '</div></div>';
     const fb = document.getElementById('btnGgFullHistory');
     if(fb) fb.addEventListener('click', () => { fb.disabled = true; fb.textContent = 'Loading\u2026'; runGimbalLocate(serial, !withParts); });
+    // shown from copies up to 2 minutes old: check the sheet quietly and redraw only if something changed
+    if(!revalidated && (ggTabAge('GimbalLinks') > 15000 || ggTabAge('GimbalSentToWH') > 15000 || (logCopy && ggTabAge('GimbalLog') > 15000))){
+      Promise.all([ggTab('GimbalLinks'), ggTab('GimbalSentToWH'), logCopy ? ggTab('GimbalLog') : Promise.resolve(null)]).then(([l, sn, lg]) => {
+        const changed = l.length !== seenAt.links || sn.length !== seenAt.sent || (lg && lg.length !== seenAt.log);
+        if(changed && ggLocateCurrent === serial && document.getElementById('locResult') && document.getElementById('locResult').innerHTML) runGimbalLocate(serial, withParts, true);
+      }).catch(() => {});
+    }
     // unlink a part (any stage, with initials and a reason)
     document.querySelectorAll('[data-gg-unlink]').forEach(b => b.addEventListener('click', async () => {
       const part = b.dataset.ggUnlinkSn;
@@ -7772,7 +7801,7 @@ async function runGimbalLocate(serial, withParts){
         const r = await sheetPost({action: 'gimbalUnlinkPart', linkId: b.dataset.ggUnlink, person: who, reason: why});
         if(r.status !== 'ok') throw new Error(r.message || 'Could not unlink.');
         if(typeof ggLocal !== 'undefined' && ggLocal) delete ggLocal.parentOf[part];
-        runGimbalLocate(serial, withParts);
+        ggTabInvalidate('GimbalLinks'); runGimbalLocate(serial, withParts);
       }catch(e){ alert('Could not unlink ' + part + ':\n\n' + e.message); b.disabled = false; b.textContent = 'Unlink'; }
     }));
     // link a part (or a replacement) at any stage
@@ -7790,7 +7819,7 @@ async function runGimbalLocate(serial, withParts){
         const r = await sheetPost({action: 'gimbalLinkParts', parent: serial, parts: [{sn: part, style: st}], person: who.trim(), anyStage: true});
         if(r.status !== 'ok') throw new Error(r.message || (r.problems || []).map(x => x.serial + ': ' + x.why).join('\n') || 'Not linked.');
         if(typeof ggLocal !== 'undefined' && ggLocal) ggLocal.parentOf[part] = serial;
-        runGimbalLocate(serial, withParts);
+        ggTabInvalidate('GimbalLinks'); runGimbalLocate(serial, withParts);
       }catch(e){ hm.innerHTML = '<span class="gg-bad">' + locEsc(e.message) + '</span>'; hb.disabled = false; }
     };
     if(hb){ hb.addEventListener('click', doHistLink); hl.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); doHistLink(); } }); }
