@@ -7681,14 +7681,53 @@ async function runGimbalLocate(serial, withParts){
       '<div class="panel"><h2>' + locEsc(ggCfg.names[style] || 'Gimbal') + ' ' + locEsc(serial) + '</h2>' +
         '<div class="loc-status"><span class="dot" style="background:' + status.c + ';"></span><div><div class="big">' + locEsc(status.big) + '</div><div class="sub">' + locEsc(status.sub) + '</div></div></div>' +
         '<div class="loc-facts">' + facts.map(f => '<div class="loc-fact"><div class="k">' + f[0] + '</div><div class="v' + (f[2] ? ' mono' : '') + '">' + f[1] + '</div></div>').join('') + '</div></div>' +
-      (isParent ? '<div class="panel"><h2>Linked parts <span class="count">' + parts.length + '</span></h2>' + (parts.length ? '<div class="tablewrap"><table><thead><tr><th>Part</th><th>Serial</th><th>Linked</th><th>By</th></tr></thead><tbody>' +
-        parts.map(pt => '<tr><td>' + locEsc(ggPartName(pt.style)) + '</td><td>' + link(pt.sn) + '</td><td>' + (locFmt(pt.t) || '') + '</td><td>' + locEsc(pt.by || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="hint">No parts linked yet.</div>') +
+      (isParent ? '<div class="panel"><h2>Linked parts <span class="count">' + parts.length + '</span></h2>' + (parts.length ? '<div class="tablewrap"><table><thead><tr><th>Part</th><th>Serial</th><th>Linked</th><th>By</th>' + (ship ? '' : '<th></th>') + '</tr></thead><tbody>' +
+        parts.map(pt => '<tr><td>' + locEsc(ggPartName(pt.style)) + '</td><td>' + link(pt.sn) + '</td><td>' + (locFmt(pt.t) || '') + '</td><td>' + locEsc(pt.by || '') + '</td>' +
+          (ship ? '' : '<td><button class="secondary" data-gg-unlink="' + locEsc(pt.linkId) + '" data-gg-unlink-sn="' + locEsc(pt.sn) + '" style="padding:4px 10px;">Unlink</button></td>') + '</tr>').join('') + '</tbody></table></div>' : '<div class="hint">No parts linked yet.</div>') +
+        // link a part (or a replacement) at any stage, straight from here
+        (ship ? '<div class="hint" style="margin-top:8px;">Shipped: its parts can\u2019t be changed.</div>' :
+          '<div class="btnrow" style="align-items:center; margin-top:10px;"><input type="text" id="ggHistLinkIn" autocomplete="off" placeholder="Scan a part to link into ' + locEsc(serial) + ' (e.g. a replacement)" style="flex:1; min-width:240px;"><button class="accent" id="btnGgHistLink">Link part</button></div>' +
+          '<div class="hint" id="ggHistLinkMsg">Unlink a part at any stage (you\u2019ll be asked why), then scan its replacement here. ' + locEsc(serial) + ' can\u2019t move on while a required part is missing.</div>') +
         (parts.length ? '<div class="btnrow"><button class="secondary" id="btnGgFullHistory">' + (withParts ? 'Show only this unit\u2019s own history' : 'Show every part\u2019s history too') + '</button></div>' : '') + '</div>' :
        parent ? '<div class="panel"><h2>Inside</h2><div class="hint" style="font-size:14px;">' + link(parent) + ' \u2014 click to see the whole unit and all its parts.</div></div>' : '') +
       '<div class="panel"><h2>' + (withParts ? 'Full build history (unit and all parts)' : 'History') + ' <span class="count">' + items.length + ' events</span></h2><div class="loc-timeline">' + items.map(i =>
         '<div class="loc-item" style="--c:' + i.c + ';"><div class="t">' + locFmt(i.t) + '</div><div class="h"><span class="loc-tag ' + i.tag + '">' + i.tagText + '</span>' + i.h + '</div>' + (i.d ? '<div class="d">' + i.d + '</div>' : '') + '</div>').join('') + '</div></div>';
     const fb = document.getElementById('btnGgFullHistory');
     if(fb) fb.addEventListener('click', () => { fb.disabled = true; fb.textContent = 'Loading\u2026'; runGimbalLocate(serial, !withParts); });
+    // unlink a part (any stage, with initials and a reason)
+    document.querySelectorAll('[data-gg-unlink]').forEach(b => b.addEventListener('click', async () => {
+      const part = b.dataset.ggUnlinkSn;
+      const who = (prompt('Unlink ' + part + ' from ' + serial + '.\n\nYour initials:', (document.getElementById('ggPerson') || {}).value || '') || '').trim();
+      if(!who) return;
+      const why = (prompt('Why is ' + part + ' being unlinked? (saved with the record)', '') || '').trim();
+      if(!why){ alert('A reason is needed to unlink a part.'); return; }
+      b.disabled = true; b.textContent = 'Unlinking\u2026';
+      try{
+        const r = await sheetPost({action: 'gimbalUnlinkPart', linkId: b.dataset.ggUnlink, person: who, reason: why});
+        if(r.status !== 'ok') throw new Error(r.message || 'Could not unlink.');
+        if(typeof ggLocal !== 'undefined' && ggLocal) delete ggLocal.parentOf[part];
+        runGimbalLocate(serial, withParts);
+      }catch(e){ alert('Could not unlink ' + part + ':\n\n' + e.message); b.disabled = false; b.textContent = 'Unlink'; }
+    }));
+    // link a part (or a replacement) at any stage
+    const hl = document.getElementById('ggHistLinkIn'), hb = document.getElementById('btnGgHistLink'), hm = document.getElementById('ggHistLinkMsg');
+    const doHistLink = async () => {
+      const part = (hl.value || '').trim().toUpperCase(); if(!part) return;
+      const who = (document.getElementById('ggPerson') || {}).value || prompt('Your initials:', '') || '';
+      if(!who.trim()){ hm.textContent = 'Enter your initials (Sign in / out page) first.'; return; }
+      const kitNeeds = (ggKitFor(ggStyleOf(serial)) || {needs: {}}).needs;
+      let st = ggStyleOf(part);
+      if(!ggOurs(part)){ const free = ggFreeStyles(kitNeeds); st = ggStyleByPattern(part, free) || (free.length === 1 ? free[0] : ''); }
+      if(!st || !kitNeeds[st]){ hm.innerHTML = '<span class="gg-bad">' + locEsc(part) + ' isn\u2019t a part that ' + locEsc(ggCfg.names[ggStyleOf(serial)] || serial) + ' takes.</span>'; return; }
+      hb.disabled = true; hm.textContent = 'Linking ' + part + '\u2026';
+      try{
+        const r = await sheetPost({action: 'gimbalLinkParts', parent: serial, parts: [{sn: part, style: st}], person: who.trim(), anyStage: true});
+        if(r.status !== 'ok') throw new Error(r.message || (r.problems || []).map(x => x.serial + ': ' + x.why).join('\n') || 'Not linked.');
+        if(typeof ggLocal !== 'undefined' && ggLocal) ggLocal.parentOf[part] = serial;
+        runGimbalLocate(serial, withParts);
+      }catch(e){ hm.innerHTML = '<span class="gg-bad">' + locEsc(e.message) + '</span>'; hb.disabled = false; }
+    };
+    if(hb){ hb.addEventListener('click', doHistLink); hl.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); doHistLink(); } }); }
     msg.textContent = '';
   }catch(e){ msg.textContent = 'Lookup failed: ' + e.message; }
 }
