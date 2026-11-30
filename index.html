@@ -421,6 +421,9 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
     position:relative;
   }
   .label .qr-block canvas, .label .qr-block img{display:block; margin:0 auto; width:auto; height:auto;}
+  .gg-ready-btn{background:none;border:0;padding:0;font:inherit;text-transform:none;letter-spacing:0;color:var(--accent,#7c3aed);text-decoration:underline;cursor:pointer;}
+  .gg-ready-chip{display:inline-flex;align-items:center;gap:4px;background:var(--accent-soft,#f3effd);border-radius:6px;padding:2px 4px 2px 8px;margin:2px 0;font-size:12px;}
+  .gg-ready-chip button{border:0;background:none;color:#b42318;cursor:pointer;font-size:12px;padding:0 4px;}
   .label-print-panel{margin-top:14px; padding:14px; border:1px solid var(--line); border-radius:10px; background:var(--panel, #fff);}
   .label-print-panel h3{margin:0 0 10px; font-size:14px;}
   .label-print-row{display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap; margin-bottom:12px;}
@@ -6432,6 +6435,63 @@ document.querySelectorAll('[data-ggsub]').forEach(b => b.addEventListener('click
 // a shipped row counts toward its order only when it is the order's own style (the parent)
 function ggCountsForOrder(label, sn){ const st = (String(label || '').match(/(GG[A-Z0-9]{1,3})\s*$/i) || [])[1]; return !st || ggStyleOf(sn) === st.toUpperCase(); }
 // =====================================================================
+// READY-TO-LINK LIST (click the "N ready" count on Gimbal Line Status): every finished part waiting
+// to go into its next unit, with its own parts (✕ to unlink), History, and Remove (scrapped / lost /
+// set aside -- recorded with initials and a reason, nothing deleted).
+// =====================================================================
+let ggReadyLists = {}, ggReadyAct = {parentOf: {}, partsOf: {}}, ggReadyInto = {};
+function ggOpenReadyList(st){
+  let ov = document.getElementById('ggReadyOverlay');
+  if(!ov){
+    ov = document.createElement('div'); ov.id = 'ggReadyOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(20,14,40,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto;';
+    ov.addEventListener('click', e => { if(e.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
+  }
+  const list = (ggReadyLists[st] || []).slice().sort((a, b) => (b.t || 0) - (a.t || 0));
+  const partsCell = sn => (ggReadyAct.partsOf[sn] || []).map(pt => '<span class="gg-ready-chip">' + locEsc(ggPartName(pt.style)) + ' <span class="loc-mono">' + locEsc(pt.sn) + '</span>' +
+    '<button title="Unlink ' + locEsc(pt.sn) + '" data-rl-unlink="' + locEsc(pt.linkId) + '" data-rl-unit="' + locEsc(sn) + '" data-rl-part="' + locEsc(pt.sn) + '">\u2715</button></span>').join(' ') || '<span class="hint">\u2014</span>';
+  ov.innerHTML = '<div class="panel" style="max-width:1050px;width:100%;margin:0;"><h2>' + locEsc(ggPartName(st)) + ' \u2014 ready to link into a ' + locEsc(ggReadyInto[st] || '') +
+    ' <span class="count">' + list.length + '</span><button class="secondary" id="btnGgReadyClose" style="float:right;padding:4px 12px;">Close</button></h2>' +
+    (list.length ? '<div class="tablewrap"><table><thead><tr><th>Serial</th><th>Finished</th><th>By</th><th>Parts inside</th><th></th></tr></thead><tbody>' +
+      list.map(e => '<tr data-rl-row="' + locEsc(e.sn) + '"><td><a href="#" class="loc-mono" data-rl-open="' + locEsc(e.sn) + '">' + locEsc(e.sn) + '</a></td><td>' + (locFmt(e.t) || '') + '</td><td>' + locEsc(e.person || '') + '</td><td>' + partsCell(e.sn) + '</td>' +
+        '<td style="white-space:nowrap;"><button class="secondary" data-rl-open="' + locEsc(e.sn) + '" style="padding:4px 10px;">History</button> <button class="secondary" data-rl-remove="' + locEsc(e.sn) + '" style="padding:4px 10px;color:#b42318;">Remove</button></td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="hint">Nothing waiting.</div>') +
+    '<div class="hint" id="ggReadyMsg" style="margin-top:8px;">Click a serial or History for everything about it. \u2715 unlinks one of its parts. Remove takes it off this list (scrapped, lost, set aside) with your initials and a reason; scanning it again later brings it back.</div></div>';
+  document.getElementById('btnGgReadyClose').addEventListener('click', () => ov.remove());
+  const msg = document.getElementById('ggReadyMsg'), initials = (label) => (prompt(label + '\n\nYour initials:', (document.getElementById('ggPerson') || {}).value || '') || '').trim();
+  ov.querySelectorAll('[data-rl-open]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); ov.remove(); openLocate(a.dataset.rlOpen); }));
+  ov.querySelectorAll('[data-rl-remove]').forEach(b => b.addEventListener('click', async () => {
+    const sn = b.dataset.rlRemove, who = initials('Remove ' + sn + ' from the ready list.'); if(!who) return;
+    const why = (prompt('Why is ' + sn + ' being removed? (scrapped, lost, rework ...)', '') || '').trim(); if(!why){ alert('A reason is needed.'); return; }
+    b.disabled = true; b.textContent = 'Removing\u2026';
+    try{
+      const r = await sheetPost({action: 'gimbalRemoveUnit', serial: sn, person: who, reason: why});
+      if(r.status !== 'ok') throw new Error(r.message || 'Not removed.');
+      ggReadyLists[st] = (ggReadyLists[st] || []).filter(x => x.sn !== sn);
+      if(ggLocal){ const x = ggLocal.info[sn] = ggLocal.info[sn] || {last: null, maxDone: 0}; x.last = {event: 'Removed', st: 0}; x.t = Date.now(); }
+      const row = ov.querySelector('[data-rl-row="' + sn + '"]'); if(row) row.remove();
+      msg.innerHTML = '<b style="color:#1d7a3f;">\u2713 ' + locEsc(sn) + ' removed from the list.</b>';
+      const btn = document.querySelector('[data-gg-ready="' + st + '"] b'); if(btn) btn.textContent = ggReadyLists[st].length;
+    }catch(e){ alert('Could not remove ' + sn + ':\n\n' + e.message); b.disabled = false; b.textContent = 'Remove'; }
+  }));
+  ov.querySelectorAll('[data-rl-unlink]').forEach(b => b.addEventListener('click', async () => {
+    const part = b.dataset.rlPart, unit = b.dataset.rlUnit, who = initials('Unlink ' + part + ' from ' + unit + '.'); if(!who) return;
+    const why = (prompt('Why is ' + part + ' being unlinked?', '') || '').trim(); if(!why){ alert('A reason is needed.'); return; }
+    b.disabled = true;
+    try{
+      const r = await sheetPost({action: 'gimbalUnlinkPart', linkId: b.dataset.rlUnlink, person: who, reason: why});
+      if(r.status !== 'ok') throw new Error(r.message || 'Not unlinked.');
+      ggReadyAct.partsOf[unit] = (ggReadyAct.partsOf[unit] || []).filter(x => x.sn !== part);
+      if(ggLocal) delete ggLocal.parentOf[part];
+      b.parentElement.remove();
+      msg.innerHTML = '<b style="color:#1d7a3f;">\u2713 ' + locEsc(part) + ' unlinked from ' + locEsc(unit) + '.</b> ' + locEsc(unit) + ' needs a replacement before it can be linked: open its History and scan one in.';
+    }catch(e){ alert('Could not unlink ' + part + ':\n\n' + e.message); b.disabled = false; }
+  }));
+}
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-gg-ready]'); if(b){ e.preventDefault(); ggOpenReadyList(b.dataset.ggReady); } });
+
+// =====================================================================
 // LOCAL COPY OF THE GIMBAL LINE (like the headset / optical module serial lists): every part's last
 // scan, the highest station it has signed out of, and what it is inside. Built from the full
 // GimbalLog + GimbalLinks pull (Line Status loads them anyway), topped up every 2 minutes and updated
@@ -6442,7 +6502,7 @@ function ggBuildLocal(logRows, linkRows){
   const info = {};
   (logRows || []).slice(1).forEach(r => {
     const sn = locCell(r[1]).toUpperCase(), n = Number(stationNumberFromLabel(locCell(r[4])) || 0), ev = locCell(r[2]);
-    if(!sn || !n || !/^Move(In|Out)$/.test(ev)) return;
+    if(!sn || !n || !/^(Move(In|Out)|Removed)$/.test(ev)) return;
     const x = info[sn] = info[sn] || {last: null, maxDone: 0};
     x.last = {event: ev, st: n}; const t = locDate(r[5]); x.t = t ? t.getTime() : 0;
     if(ev === 'MoveOut' && n > x.maxDone) x.maxDone = n;
@@ -6541,18 +6601,24 @@ async function ggRefreshStatus(){
     .filter(e => e.sn && e.t && e.st).sort((a, b) => a.t - b.t);
   const latest = {}; ev.forEach(e => { latest[e.sn] = e; });
   const now = Date.now(), weekAgo = now - 7 * 86400000, todayKey = localDayKeyLoc(new Date());
-  const at = {}, waiting = {}, ready = {}, stuck = {};
-  ggStyles().forEach(st => { at[st] = {}; waiting[st] = {}; ready[st] = 0; stuck[st] = {}; });
+  const at = {}, waiting = {}, ready = {}, stuck = {}, readyList = {};
+  ggStyles().forEach(st => { at[st] = {}; waiting[st] = {}; ready[st] = 0; stuck[st] = {}; readyList[st] = []; });
+  // what each part goes into: the parent (D) or any part that takes it (A into B ...)
+  const intoOf = {}; ggStyles().forEach(st => { if(st !== P && ggCfg.needs[st]) intoOf[st] = ggCfg.names[P] || P; });
+  Object.keys(ggCfg.kits || {}).forEach(k => Object.keys((ggCfg.kits[k] || {}).needs || {}).forEach(st => { if((ggCfg.kits[k].needs[st] || 0) > 0) intoOf[st] = ggCfg.names[k] || k; }));
+  Object.keys(intoOf).forEach(st => { if(!ggIsGgStyle(st) && !ggRoute(st).length) delete intoOf[st]; });   // supplier-serial parts (camera, GPS) only exist once linked
+  const addReady = (st, e) => { if(intoOf[st]){ ready[st]++; readyList[st].push(e); } };
   Object.values(latest).forEach(e => {
     const st = ggStyleOf(e.sn), route = ggRoute(st);
     if(!at[st] || act.parentOf[e.sn]) return;   // a linked part lives inside its parent
-    if(e.event === 'MoveIn' && e.st > route.length){ if(st !== P && ggCfg.needs[st]) ready[st]++; }   // signed in at a removed station: already finished
+    if(e.event === 'MoveIn' && e.st > route.length){ if(st !== P) addReady(st, e); }   // signed in at a removed station: already finished
     else if(e.event === 'MoveIn'){ (at[st][e.st] = at[st][e.st] || []).push(e); if(now - e.t > 24 * 3600000) stuck[st][e.st] = (stuck[st][e.st] || 0) + 1; }
     else if(e.event === 'MoveOut' && e.st < route.length) waiting[st][e.st + 1] = (waiting[st][e.st + 1] || 0) + 1;
-    else if(e.event === 'MoveOut' && st !== P && ggCfg.needs[st]) ready[st]++;
+    else if(e.event === 'MoveOut' && st !== P) addReady(st, e);
   });
   const shippedSns = new Set(sentRows.slice(1).map(r => locCell(r[0]).toUpperCase()));
-  serRows.slice(1).forEach(r => { const sn = locCell(r[4]).toUpperCase(), st = ggStyleOf(sn); if(sn && st in ready && !ggRoute(st).length && ggCfg.needs[st] && !act.parentOf[sn] && !shippedSns.has(sn)) ready[st]++; });
+  serRows.slice(1).forEach(r => { const sn = locCell(r[4]).toUpperCase(), st = ggStyleOf(sn); if(sn && st in ready && !ggRoute(st).length && !act.parentOf[sn] && !shippedSns.has(sn) && !/^removed/i.test(locCell(r[6]))) addReady(st, {sn: sn, t: locDate(r[5]), person: locCell(r[3]) || ''}); });
+  ggReadyLists = readyList; ggReadyAct = act; ggReadyInto = intoOf;
   const openIn = {}, dur = {}, opDur = {}, firstIn = {}, leads = [], finished = [], partsDone = [];
   ev.forEach(e => {
     const st = ggStyleOf(e.sn), k = e.sn + '|' + e.st, route = ggRoute(st);
@@ -6583,7 +6649,7 @@ async function ggRefreshStatus(){
     const linkNote = st === P && n === ggCfg.linkStation ? ' <span class="hint">(parts are linked here)</span>' : '';
     return '<tr><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>' + n + ' ' + locEsc(nm) + linkNote + (n === ggRoute(st).length && st === P ? ' <span class="hint">(finished)</span>' : '') + '</td><td><b>' + here + '</b></td><td>' + (waiting[st][n] || 0) +
       '</td><td' + (stuck[st][n] ? ' class="gg-bad"' : '') + '>' + (stuck[st][n] || 0) + '</td><td>' + (d.length ? formatDuration(med(d)) : '\u2014') + '</td></tr>';
-  }).join('') + (st !== P && ggCfg.needs[st] ? '<tr style="background:var(--accent-soft);"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F517} Ready to link</td><td colspan="4"><b>' + ready[st] + '</b> ready, waiting to be linked into a ' + locEsc(pName) + '</td></tr>' : '')).join('');
+  }).join('') + (st !== P && intoOf[st] ? '<tr style="background:var(--accent-soft);"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F517} Ready to link</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + ready[st] + '</b> ready</button>, waiting to be linked into a ' + locEsc(intoOf[st]) + '</td></tr>' : '')).join('');
   const opKeys = Object.keys(opDur).sort();
   document.getElementById('ggOpBody').innerHTML = opKeys.length ? opKeys.map(k => {
     const [p, st, n] = k.split('|'), d = opDur[k];
