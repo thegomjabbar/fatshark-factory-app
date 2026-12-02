@@ -2615,7 +2615,7 @@ async function handleStationScan(serialRaw){
     showStationWarningPopup('"' + serial + '" doesn\u2019t match a valid headset serial format.<br><br>Headset serials always start with H2B, H2C, H2D, H2E, or H2F. Check the scan and try again.');
     return;
   }
-  const opticalSerialRaw = document.getElementById('stationOmSerial').value.trim();
+  const opticalSerialRaw = document.getElementById('stationOmSerial').value.trim().toUpperCase();   // Caps Lock on makes scanners type lowercase
   if(opticalSerialRaw){
     const omType = classifySerialType(opticalSerialRaw);
     if(omType === 'headset'){
@@ -2754,7 +2754,7 @@ document.getElementById('stationOmSerial').addEventListener('keydown', async (e)
   // away, not silently wait for the headset field to also be scanned before saying anything.
   if(e.key === 'Enter'){
     e.preventDefault();
-    const val = e.target.value.trim();
+    const val = e.target.value.trim().toUpperCase(); e.target.value = val;   // Caps Lock on makes scanners type lowercase
     if(!val) return;
     const omType = classifySerialType(val);
     if(omType === 'headset'){
