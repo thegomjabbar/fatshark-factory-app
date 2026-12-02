@@ -2567,6 +2567,18 @@ function hsApplyInstant(serial, pr, person){
     expectEvent: event, expectStation: targetStation}}, entry);
   const inputEl = document.getElementById('stationScanInput'); if(inputEl){ inputEl.disabled = false; inputEl.focus(); }
 }
+// A serial made on another computer since this one last loaded its list isn't in the local copy yet.
+// Before refusing, pull the latest list from the sheet and check again (at most every 15 s per list).
+const knownPullAt = {hs: 0, om: 0};
+async function ensureKnownSerial(kind, sn){
+  const set = kind === 'om' ? opticalLibrarySet : librarySet;
+  if(set.has(sn)) return true;
+  if(Date.now() - knownPullAt[kind] > 15000){
+    knownPullAt[kind] = Date.now();
+    try{ if(kind === 'om') await refreshOpticalHistory(); else await refreshHeadsetHistory(); }catch(e){}
+  }
+  return set.has(sn);
+}
 async function handleStationScan(serialRaw){
   const msg = document.getElementById('stationScanMsg');
   const serial = serialRaw.trim().toUpperCase();
@@ -2606,12 +2618,14 @@ async function handleStationScan(serialRaw){
   // actually generated. Both fields must match a REAL serial that exists in this browser's
   // known-serial library (pulled from the SerialNumbers / OpticalModelSN sheets), not just
   // something that merely looks like the right shape.
-  if(!librarySet.has(serial)){
+  if(!librarySet.has(serial)){ msg.textContent = 'Checking the sheet for ' + serial + '\u2026'; }
+  if(!librarySet.has(serial) && !(await ensureKnownSerial('hs', serial))){
     showStationWarningPopup('"' + serial + '" doesn\u2019t match any headset serial that has actually been generated.<br><br>Double-check the scan \u2014 if this is a real unit, its serial should already be in the SerialNumbers sheet.' +
       (headsetHistoryPulled ? '' : '<br><br>(Still pulling the full serial list from the sheet \u2014 try again in a moment if this was just generated.)'));
     return;
   }
-  if(opticalSerialRaw && !opticalLibrarySet.has(opticalSerialRaw)){
+  if(opticalSerialRaw && !opticalLibrarySet.has(opticalSerialRaw)){ msg.textContent = 'Checking the sheet for ' + opticalSerialRaw + '\u2026'; }
+  if(opticalSerialRaw && !opticalLibrarySet.has(opticalSerialRaw) && !(await ensureKnownSerial('om', opticalSerialRaw))){
     showStationWarningPopup('"' + opticalSerialRaw + '" doesn\u2019t match any optical module serial that has actually been generated.<br><br>Double-check the scan \u2014 if this is a real part, its serial should already be in the OpticalModelSN sheet.' +
       (opticalHistoryPulled ? '' : '<br><br>(Still pulling the full serial list from the sheet \u2014 try again in a moment if this was just generated.)'));
     return;
@@ -2714,7 +2728,7 @@ document.getElementById('stationScanInput').addEventListener('keydown', (e) => {
     handleStationScan(val);
   }
 });
-document.getElementById('stationOmSerial').addEventListener('keydown', (e) => {
+document.getElementById('stationOmSerial').addEventListener('keydown', async (e) => {
   // Scanning the optical module serial directly into THIS field should be validated right
   // away, not silently wait for the headset field to also be scanned before saying anything.
   if(e.key === 'Enter'){
@@ -2734,7 +2748,7 @@ document.getElementById('stationOmSerial').addEventListener('keydown', (e) => {
       e.target.focus();
       return;
     }
-    if(!opticalLibrarySet.has(val)){
+    if(!opticalLibrarySet.has(val) && !(await ensureKnownSerial('om', val))){
       showStationWarningPopup('"' + val + '" doesn\u2019t match any optical module serial that has actually been generated.<br><br>Double-check the scan \u2014 if this is a real part, its serial should already be in the OpticalModelSN sheet.' +
         (opticalHistoryPulled ? '' : '<br><br>(Still pulling the full serial list from the sheet \u2014 try again in a moment if this was just generated.)'));
       e.target.value = '';
@@ -2874,7 +2888,7 @@ function buildUniqueOpticalSerial(prefix){
 }
 function addToOpticalLibrary(list){
   let added = 0;
-  list.forEach(s => { if(!opticalLibrarySet.has(s)){ opticalLibrarySet.add(s); added++; } });
+  list.map(s => String(s || '').trim().toUpperCase()).filter(Boolean).forEach(s => { if(!opticalLibrarySet.has(s)){ opticalLibrarySet.add(s); added++; } });
   refreshOpticalLibCount();
   return added;
 }
