@@ -2579,12 +2579,26 @@ async function ensureKnownSerial(kind, sn){
   }
   return set.has(sn);
 }
+let stationPendingHeadset = '';   // a headset waiting at Station 1 for its optical module
 async function handleStationScan(serialRaw){
   const msg = document.getElementById('stationScanMsg');
   const serial = serialRaw.trim().toUpperCase();
   if(!serial) return;
   if(scanInFlight){
     msg.textContent = 'Still processing the previous scan \u2014 wait a moment, then scan again.';
+    return;
+  }
+  // An optical module scanned into the main box at Station 1 is taken as the module, in either order:
+  // a headset waiting for it goes in now; otherwise the module is held for the next headset scan.
+  if(/^CMA/i.test(serial)){
+    const omField = document.getElementById('stationOmSerial');
+    if(!opticalLibrarySet.has(serial) && !(await ensureKnownSerial('om', serial))){
+      showStationWarningPopup('"' + serial + '" doesn\u2019t match any optical module serial that has actually been generated.<br><br>Double-check the scan.');
+      return;
+    }
+    omField.value = serial;
+    if(stationPendingHeadset){ const hs = stationPendingHeadset; stationPendingHeadset = ''; return handleStationScan(hs); }
+    msg.innerHTML = '<b style="color:#7c3aed;">Optical module ' + serial + ' ready.</b> Now scan the headset it goes into.';
     return;
   }
 
@@ -2657,7 +2671,8 @@ async function handleStationScan(serialRaw){
       autoMode: autoMode,
       selectedStation: selectedStation,
       person: person,
-      opticalSerial: opticalSerial
+      opticalSerial: opticalSerial,
+      requireOptical: true   // Station 1: a headset without its optical module is held until the module is scanned
     });
 
     if(result.status === 'busy'){
@@ -2677,6 +2692,12 @@ async function handleStationScan(serialRaw){
         msg.textContent = serial + ' is currently signed IN at Station ' + result.station + ' \u2014 sign it out there first before moving it anywhere else.';
       }else if(result.reason === 'onHold'){
         msg.textContent = serial + ' is ON HOLD (' + (result.holdReason || 'no reason given') + (result.heldBy ? ', put on hold by ' + result.heldBy : '') + '). Press Release hold when it is fixed \u2014 that releases it and moves it on.';
+      }else if(result.reason === 'needsOptical'){
+        // hold the headset; when its optical module is scanned, both go in together (no extra click)
+        stationPendingHeadset = serial;
+        msg.innerHTML = '<b style="color:#7c3aed;">' + serial + ' is starting Station 1: scan its optical module now.</b> It will be signed in and linked as soon as the module is scanned.';
+        const om = document.getElementById('stationOmSerial'); om.value = ''; om.focus();
+        om.style.outline = '3px solid #7c3aed'; setTimeout(() => { om.style.outline = ''; }, 6000);
       }else if(result.reason === 'omLinkedElsewhere'){
         msg.textContent = 'Optical module ' + result.opticalSerial + ' is already linked to headset ' + result.linkedTo + '. Each module can only go in one headset \u2014 scan a different optical module. If that headset\u2019s module was swapped out, log it with Scrap a part first.';
       }else if(result.reason === 'wrongStation'){
@@ -2755,6 +2776,8 @@ document.getElementById('stationOmSerial').addEventListener('keydown', async (e)
       e.target.focus();
       return;
     }
+    // A headset is waiting for this module at Station 1: sign it in and link both now
+    if(stationPendingHeadset){ const hs = stationPendingHeadset; stationPendingHeadset = ''; handleStationScan(hs); return; }
     // Valid — move focus to the main scan field so the operator can go straight into scanning
     // the headset serial next, matching the natural order of a real scan sequence.
     document.getElementById('stationScanInput').focus();
