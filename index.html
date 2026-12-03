@@ -421,6 +421,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
     position:relative;
   }
   .label .qr-block canvas, .label .qr-block img{display:block; margin:0 auto; width:auto; height:auto;}
+  .gg-nosn{margin-top:6px;padding:3px 10px;font-size:11px;}
   .gg-ready-btn{background:none;border:0;padding:0;font:inherit;text-transform:none;letter-spacing:0;color:var(--accent,#7c3aed);text-decoration:underline;cursor:pointer;}
   .gg-ready-chip{display:inline-flex;align-items:center;gap:4px;background:var(--accent-soft,#f3effd);border-radius:6px;padding:2px 4px 2px 8px;margin:2px 0;font-size:12px;}
   .gg-ready-chip button{border:0;background:none;color:#b42318;cursor:pointer;font-size:12px;padding:0 4px;}
@@ -6836,7 +6837,8 @@ function ggRenderKit(){
     html += '<div class="gg-slot-group"><div class="lab">' + locEsc(ggPartName(st)) + ' \u2014 ' + group.filter(x => x.state === 'linked' || x.state === 'ready').length + ' of ' + group.length + ' ready</div><div class="gg-slots">' +
       group.map((x, n) => '<div class="gg-slot ' + x.state + (x.i === firstEmpty ? ' next' : '') + '">' +
         (x.sn ? (x.state !== 'linked' ? '<button class="x" data-gg-slot-clear="' + x.i + '" title="Remove from the form">\u00d7</button>' : '') + '<div class="sn">' + locEsc(x.sn) + '</div><div class="why">' + (x.state === 'checking' ? 'Checking\u2026' : (x.state === 'linked' ? '\u2713 ' : x.state === 'ready' ? '\u2713 ' : '\u26a0 ') + locEsc(x.why)) + '</div>'
-          : '<input type="text" class="gg-slot-in" data-slot="' + x.i + '" autocomplete="off" spellcheck="false" placeholder="Scan ' + locEsc(ggCfg.names[st] || st) + (group.length > 1 ? ' ' + (n + 1) + ' of ' + group.length : '') + '\u2026' + ((ggCfg.examples || {})[st] ? ' (' + locEsc(ggPatternText(ggCfg.examples[st])) + ')' : '') + '">') + '</div>').join('') + '</div></div>';
+          : '<input type="text" class="gg-slot-in" data-slot="' + x.i + '" autocomplete="off" spellcheck="false" placeholder="Scan ' + locEsc(ggCfg.names[st] || st) + (group.length > 1 ? ' ' + (n + 1) + ' of ' + group.length : '') + '\u2026' + ((ggCfg.examples || {})[st] ? ' (' + locEsc(ggPatternText(ggCfg.examples[st])) + ')' : '') + '">' +
+            (!ggRoute(st).length ? '<button class="secondary gg-nosn" data-gg-nosn="' + x.i + '" title="The barcode won\u2019t scan: link it without a serial, marked NOSN">No barcode</button>' : '')) + '</div>').join('') + '</div></div>';
   });
   html += allLinked ? '<div class="hint" style="font-size:14px;"><b style="color:#1d7a3f;">All parts are linked.</b> Scan ' + locEsc(parent) + ' again to sign it out of Link.</div>'
     : '<div class="btnrow" style="display:flex; gap:8px; flex-wrap:wrap;"><button class="accent" id="btnGgLinkAll"' + (canLink ? '' : ' disabled') + '>Link all parts (' + filled.length + ' of ' + open.length + ')</button><button class="secondary" id="btnGgKitClose">Close</button></div>' +
@@ -6941,6 +6943,15 @@ document.getElementById('ggKitPanel').addEventListener('keydown', e => {
 document.getElementById('ggKitPanel').addEventListener('click', e => {
   if(e.target.id === 'btnGgKitClose'){ ggHideKit(); document.getElementById('ggScanInput').focus(); return; }
   if(e.target.id === 'btnGgLinkAll'){ ggKitLinkAll(); return; }
+  if(e.target.dataset && e.target.dataset.ggNosn !== undefined){
+    const i = Number(e.target.dataset.ggNosn), slot = ggKitSlots[i]; if(!slot || slot.sn) return;
+    const same = ggKitSlots.filter(x => x.style === slot.style), n = same.indexOf(slot);
+    const ph = 'NOSN-' + slot.style + '-' + ggKitParent + (same.length > 1 ? '-' + (n + 1) : '');
+    if(!confirm((ggCfg.names[slot.style] || slot.style) + ' barcode won\u2019t scan?\n\nIt will be linked into ' + ggKitParent + ' without a serial, recorded as\n' + ph +
+      '\n\nYou can add the real serial later from ' + ggKitParent + '\u2019s Unit history (unlink the NOSN one, then link the real serial).')) return;
+    ggKitAdd(ph, i);
+    return;
+  }
   const c = e.target.closest('[data-gg-slot-clear]');
   if(c){ const sl = ggKitSlots[Number(c.getAttribute('data-gg-slot-clear'))]; if(sl){ sl.sn = ''; sl.state = ''; sl.why = ''; } ggRenderKit(); document.getElementById('ggScanInput').focus(); }
 });
