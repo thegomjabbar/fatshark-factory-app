@@ -1585,7 +1585,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
   <div class="gg-view" id="gg-status">
     <div class="panel">
       <h2>Gimbal line status <span class="count" id="ggUpdated"></span></h2>
-      <p class="hint">Every part has its own serial and stations; parts are linked into their <b id="ggParentName1">Subassembly D</b> at its Link station, and the D is the serial that ships. Kept completely separate from the headsets.</p>
+      <p class="hint">Every part has its own serial and stations; parts are linked into the unit that takes them (camera and GPS into an A, an A into a B, and so on) at that unit’s linking station, and the <b id="ggParentName1">Subassembly D</b> is the serial that ships. Kept completely separate from the headsets.</p>
       <div class="ss-grid" id="ggKpis" style="grid-template-columns:repeat(6, 1fr);"></div>
       <div class="btnrow" style="display:flex; gap:8px; flex-wrap:wrap;"><button class="secondary" id="btnGgRefresh">Refresh</button><button class="secondary" id="btnGgCountTab">Update the GimbalCount tab now</button></div>
       <div class="hint" id="ggCountMsg">The <b>GimbalCount</b> tab in the sheet is the gimbal line's Count sheet. It updates itself every 5 minutes.</div>
@@ -1602,7 +1602,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
   <div class="gg-view" id="gg-motors">
     <div class="panel">
       <h2><span id="mmTitle">Motor serials</span> <span class="count" id="mmSessionCount">0 this session</span></h2>
-      <p class="hint">One new serial for every motor, lasered onto the motor housing. Generate a serial, scan the QR code into the laser software, mark the housing, then generate the next one. Motors have no stations: once marked they're installed, and each one is scanned into its Subassembly D's parts form at the Link station. <b>Motors that already carry a supplier serial don't need one from here</b>: scan the supplier serial straight into the D's parts form and it's accepted as a motor. Every serial follows the <b><span class="mm-style">GGM</span>[YY][WW][6 random A-Z0-9]</b> format, is checked against every gimbal serial already in the <b>GimbalSerials</b> tab so it never repeats, and is saved there the moment it's made.</p>
+      <p class="hint">One new serial for every motor, lasered onto the motor housing. Generate a serial, scan the QR code into the laser software, mark the housing, then generate the next one. Motors have no stations: once marked they're installed, and each one is scanned into the parts form of the unit that takes it. <b>Motors that already carry a supplier serial don't need one from here</b>: scan the supplier serial straight into that unit's parts form and it's accepted as a motor. Every serial follows the <b><span class="mm-style">GGM</span>[YY][WW][6 random A-Z0-9]</b> format, is checked against every gimbal serial already in the <b>GimbalSerials</b> tab so it never repeats, and is saved there the moment it's made.</p>
       <div class="row3">
         <label class="field"><span>Your initials</span><input type="text" id="mmPerson" maxlength="8" placeholder="e.g. tm" autocomplete="off"></label>
         <label class="field"><span>Work order (optional)</span><input type="text" id="mmWo" placeholder="WO-00000" autocomplete="off"></label>
@@ -1637,7 +1637,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
   <div class="gg-view" id="gg-scan">
     <div class="panel">
       <h2>Gimbal sign in / sign out</h2>
-      <p class="hint">Scan a part when it arrives at your station and again when you're done. Each part (A, B, motor, D) follows its own stations. At the <b>Link</b> station, sign the D in, then scan each of its parts to link them; the D can't leave Link until it has all of them. After linking, scanning any of its parts works on the D.</p>
+      <p class="hint">Scan a part when it arrives at your station and again when you're done. Each part follows its own stations. At a unit’s linking station, scan the unit: its parts form opens; scan each of its parts and, once they’re all in, they link and the unit signs in by itself. A unit can’t move on until it has all of them. After linking, scanning any part inside a unit moves that unit.</p>
       <label class="field" style="display:flex; align-items:center; gap:8px; flex-direction:row; margin-bottom:10px;">
         <input type="checkbox" id="ggAutoDetect" checked style="width:auto;">
         <span style="margin:0;"><b>Auto-detect station</b> from each unit's own scan history (recommended) &mdash; figures out sign-in vs sign-out and which station is next by itself. Turn off to require the selected station to match exactly.</span>
@@ -1670,7 +1670,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
   <div class="gg-view" id="gg-ship">
     <div class="panel">
       <h2>Ship gimbals to the warehouse</h2>
-      <p class="hint">Only a finished <b id="ggParentName2">Subassembly D</b> ships, with all its parts linked. Scan the D, or any part inside it, and the D goes in the box. Orders come from the <b>GimbalGoals</b> tab (add them in Settings &rarr; Add an order). Box numbers count up per order and are shared by every computer.</p>
+      <p class="hint">Only a finished <b id="ggParentName2">Subassembly D</b> ships, with all its parts linked. Scan it, or any part inside it, and it goes in the box. Orders come from the <b>GimbalGoals</b> tab (add them in Settings &rarr; Add an order). Box numbers count up per order and are shared by every computer.</p>
       <div class="row3">
         <label class="field"><span>Customer order</span><select id="ggOrder"></select></label>
         <label class="field"><span>Box size (units)</span><input type="number" id="ggBoxSize" value="10" min="1" max="200"></label>
@@ -6197,7 +6197,10 @@ async function saveQueueRun(){
       if(entry) entry.save = 'failed';
       saveQueueRerender(q.kind);
       const why = (r && r.message) || (r && r.status === 'ignored' ? 'it was scanned again within a few seconds (ignored as a double scan)' : r && r.status === 'complete' ? 'it has already finished every station' : 'the sheet did not accept it');
-      const text = '<b>' + locEsc(q.serial) + ' was NOT saved.</b><br><br>' + locEsc(why) + '<br><br>Scan it again.';
+      // the sheet's message already says "… was NOT saved: … Scan it again." -- keep just the reason
+      let reason = why.replace(/^.*?was NOT saved:\s*/i, '').replace(/\s*Scan it again\.?\s*$/i, '');
+      reason = reason.charAt(0).toUpperCase() + reason.slice(1);
+      const text = '<b>' + locEsc(q.serial) + ' was NOT saved.</b><br><br>' + locEsc(reason) + '<br><br>Scan it again.';
       if(q.kind === 'gg'){
         if(typeof ggPopup === 'function') ggPopup(text);
         if(typeof ggPullLocal === 'function') ggPullLocal();
