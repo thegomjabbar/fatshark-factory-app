@@ -1586,7 +1586,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
     <div class="panel">
       <h2>Gimbal line status <span class="count" id="ggUpdated"></span></h2>
       <p class="hint">Every part has its own serial and stations; parts are linked into the unit that takes them (camera and GPS into an A, an A into a B, and so on) at that unit’s linking station, and the <b id="ggParentName1">Subassembly D</b> is the serial that ships. Kept completely separate from the headsets.</p>
-      <div class="ss-grid" id="ggKpis" style="grid-template-columns:repeat(6, 1fr);"></div>
+      <div class="ss-grid" id="ggKpis" style="grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));"></div>
       <div class="btnrow" style="display:flex; gap:8px; flex-wrap:wrap;"><button class="secondary" id="btnGgRefresh">Refresh</button><button class="secondary" id="btnGgCountTab">Update the GimbalCount tab now</button></div>
       <div class="hint" id="ggCountMsg">The <b>GimbalCount</b> tab in the sheet is the gimbal line's Count sheet. It updates itself every 5 minutes.</div>
     </div>
@@ -6509,7 +6509,7 @@ function ggOpenReadyList(st){
   const list = (ggReadyLists[st] || []).slice().sort((a, b) => (b.t || 0) - (a.t || 0));
   const partsCell = sn => (ggReadyAct.partsOf[sn] || []).map(pt => '<span class="gg-ready-chip">' + locEsc(ggPartName(pt.style)) + ' <span class="loc-mono">' + locEsc(pt.sn) + '</span>' +
     '<button title="Unlink ' + locEsc(pt.sn) + '" data-rl-unlink="' + locEsc(pt.linkId) + '" data-rl-unit="' + locEsc(sn) + '" data-rl-part="' + locEsc(pt.sn) + '">\u2715</button></span>').join(' ') || '<span class="hint">\u2014</span>';
-  ov.innerHTML = '<div class="panel" style="max-width:1050px;width:100%;margin:0;"><h2>' + locEsc(ggPartName(st)) + ' \u2014 ready to link into a ' + locEsc(ggReadyInto[st] || '') +
+  ov.innerHTML = '<div class="panel" style="max-width:1050px;width:100%;margin:0;"><h2>' + locEsc(ggPartName(st)) + (st === ggCfg.parent ? ' \u2014 finished, ready to ship' : ' \u2014 ready to link into a ' + locEsc(ggReadyInto[st] || '')) +
     ' <span class="count">' + list.length + '</span><button class="secondary" id="btnGgReadyClose" style="float:right;padding:4px 12px;">Close</button></h2>' +
     (list.length ? '<div class="tablewrap"><table><thead><tr><th>Serial</th><th>Finished</th><th>By</th><th>Parts inside</th><th></th></tr></thead><tbody>' +
       list.map(e => '<tr data-rl-row="' + locEsc(e.sn) + '"><td><a href="#" class="loc-mono" data-rl-open="' + locEsc(e.sn) + '">' + locEsc(e.sn) + '</a></td><td>' + (locFmt(e.t) || '') + '</td><td>' + locEsc(e.person || '') + '</td><td>' + partsCell(e.sn) + '</td>' +
@@ -6670,17 +6670,21 @@ async function ggRefreshStatus(){
   const intoOf = {}; ggStyles().forEach(st => { if(st !== P && ggCfg.needs[st]) intoOf[st] = ggCfg.names[P] || P; });
   Object.keys(ggCfg.kits || {}).forEach(k => Object.keys((ggCfg.kits[k] || {}).needs || {}).forEach(st => { if((ggCfg.kits[k].needs[st] || 0) > 0) intoOf[st] = ggCfg.names[k] || k; }));
   Object.keys(intoOf).forEach(st => { if(!ggIsGgStyle(st) && !ggRoute(st).length) delete intoOf[st]; });   // supplier-serial parts (camera, GPS) only exist once linked
+  let shipReady = [];
   const addReady = (st, e) => { if(intoOf[st]){ ready[st]++; readyList[st].push(e); } };
   Object.values(latest).forEach(e => {
     const st = ggStyleOf(e.sn), route = ggRoute(st);
     if(!at[st] || act.parentOf[e.sn]) return;   // a linked part lives inside its parent
-    if(e.event === 'MoveIn' && e.st > route.length){ if(st !== P) addReady(st, e); }   // signed in at a removed station: already finished
+    if(e.event === 'MoveIn' && e.st > route.length){ if(st !== P) addReady(st, e); else shipReady.push(e); }   // signed in at a removed station: already finished
     else if(e.event === 'MoveIn'){ (at[st][e.st] = at[st][e.st] || []).push(e); if(now - e.t > 24 * 3600000) stuck[st][e.st] = (stuck[st][e.st] || 0) + 1; }
     else if(e.event === 'MoveOut' && e.st < route.length) waiting[st][e.st + 1] = (waiting[st][e.st + 1] || 0) + 1;
     else if(e.event === 'MoveOut' && st !== P) addReady(st, e);
+    else if(e.event === 'MoveOut' && st === P) shipReady.push(e);   // finished parent: ready to ship (shipped ones taken out below)
   });
   const shippedSns = new Set(sentRows.slice(1).map(r => locCell(r[0]).toUpperCase()));
   serRows.slice(1).forEach(r => { const sn = locCell(r[4]).toUpperCase(), st = ggStyleOf(sn); if(sn && st in ready && !ggRoute(st).length && !act.parentOf[sn] && !shippedSns.has(sn) && !/^removed/i.test(locCell(r[6]))) addReady(st, {sn: sn, t: locDate(r[5]), person: locCell(r[3]) || ''}); });
+  shipReady = shipReady.filter(e => !shippedSns.has(e.sn));
+  readyList[P] = shipReady; intoOf[P] = intoOf[P] || '';
   ggReadyLists = readyList; ggReadyAct = act; ggReadyInto = intoOf;
   const openIn = {}, dur = {}, opDur = {}, firstIn = {}, leads = [], finished = [], partsDone = [];
   ev.forEach(e => {
@@ -6702,7 +6706,7 @@ async function ggRefreshStatus(){
   const bToday = builtIn(e => localDayKeyLoc(e.t) === todayKey), bWeek = builtIn(e => e.t >= weekAgo);
   const split = by => ggStyles().filter(st => by[st]).map(st => shortName(st) + ' ' + by[st]).join(' \u00b7 ') || 'nothing yet';
   const sum = by => Object.values(by).reduce((a, b) => a + b, 0);
-  const kpis = [[pName + ' on the line', parentWip], ['Built today \u00b7 ' + split(bToday), sum(bToday)], ['Built, last 7 days \u00b7 ' + split(bWeek), sum(bWeek)],
+  const kpis = [[pName + ' on the line', parentWip], [pName + ' ready to ship', shipReady.length], ['Built today \u00b7 ' + split(bToday), sum(bToday)], ['Built, last 7 days \u00b7 ' + split(bWeek), sum(bWeek)],
     ['Shipped, last 7 days', shipped.filter(x => x.t && x.t >= weekAgo).length], ['Open orders', goals.filter(g => (shippedBy[g.label] || 0) < g.target).length],
     ['Avg lead time, 7 days', leads.length ? formatDuration(leads.reduce((a, b) => a + b, 0) / leads.length) : '\u2014']];
   document.getElementById('ggKpis').innerHTML = kpis.map(k => '<div class="ss-stat"><div class="v">' + k[1] + '</div><div class="k">' + locEsc(k[0]) + '</div></div>').join('');
@@ -6712,7 +6716,8 @@ async function ggRefreshStatus(){
     const linkNote = st === P && n === ggCfg.linkStation ? ' <span class="hint">(parts are linked here)</span>' : '';
     return '<tr><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>' + n + ' ' + locEsc(nm) + linkNote + (n === ggRoute(st).length && st === P ? ' <span class="hint">(finished)</span>' : '') + '</td><td><b>' + here + '</b></td><td>' + (waiting[st][n] || 0) +
       '</td><td' + (stuck[st][n] ? ' class="gg-bad"' : '') + '>' + (stuck[st][n] || 0) + '</td><td>' + (d.length ? formatDuration(med(d)) : '\u2014') + '</td></tr>';
-  }).join('') + (st !== P && intoOf[st] ? '<tr style="background:var(--accent-soft);"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F517} Ready to link</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + ready[st] + '</b> ready</button>, waiting to be linked into a ' + locEsc(intoOf[st]) + '</td></tr>' : '')).join('');
+  }).join('') + (st === P ? '<tr style="background:#ecfdf3;"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F4E6} Ready to ship</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + shipReady.length + '</b> ready</button>, finished and not shipped yet</td></tr>' : '') +
+    (st !== P && intoOf[st] ? '<tr style="background:var(--accent-soft);"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F517} Ready to link</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + ready[st] + '</b> ready</button>, waiting to be linked into a ' + locEsc(intoOf[st]) + '</td></tr>' : '')).join('');
   const opKeys = Object.keys(opDur).sort();
   document.getElementById('ggOpBody').innerHTML = opKeys.length ? opKeys.map(k => {
     const [p, st, n] = k.split('|'), d = opDur[k];
@@ -6726,10 +6731,14 @@ async function ggRefreshStatus(){
   document.getElementById('ggDailyBody').innerHTML = dayKeys.length ? dayKeys.map(k => { const o = days[k];
     return '<tr><td>' + new Date(k + 'T12:00:00').toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'}) + '</td><td><b>' + o.total + '</b></td>' + shiftNames.map(n => '<td>' + (o.shifts[n] || 0) + '</td>').join('') + partSt.map(s => '<td>' + (o.parts[s] || 0) + '</td>').join('') + '</tr>';
   }).join('') : '<tr><td colspan="' + (2 + shiftNames.length + partSt.length) + '">Nothing finished yet.</td></tr>';
-  document.getElementById('ggOrders').innerHTML = goals.length ? goals.map(g => {
+  const stillToShip = goals.reduce((a, g) => a + Math.max(0, g.target - (shippedBy[g.label] || 0)), 0);
+  const toStart = Math.max(0, stillToShip - shipReady.length - parentWip);
+  const ordSummary = goals.length ? '<div class="ss-grid" style="grid-template-columns:repeat(4, 1fr); margin-bottom:12px;">' + [['Still to ship (open orders)', stillToShip], ['Ready to ship now', shipReady.length], [pName + ' on the line', parentWip], ['Still to start', toStart]]
+    .map(k => '<div class="ss-stat"><div class="v">' + k[1] + '</div><div class="k">' + locEsc(k[0]) + '</div></div>').join('') + '</div>' : '';
+  document.getElementById('ggOrders').innerHTML = ordSummary + (goals.length ? goals.map(g => {
     const s = shippedBy[g.label] || 0; const pct = g.target ? Math.min(100, Math.round(s / g.target * 100)) : 0;
     return '<div class="gg-order"><div class="top"><span><b>' + locEsc(customerAlias(g.label)) + '</b></span><span>' + s + ' / ' + g.target + ' shipped (' + pct + '%)</span></div><div class="gg-bar"><div style="width:' + pct + '%;"></div></div></div>';
-  }).join('') : '<div class="hint">No gimbal orders yet. Add one in Settings &rarr; Add an order.</div>';
+  }).join('') : '<div class="hint">No gimbal orders yet. Add one in Settings &rarr; Add an order.</div>');
   document.getElementById('ggUpdated').textContent = 'updated ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
   ggData = {at: at, act: act};
   ggRenderChips();
