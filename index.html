@@ -5171,6 +5171,7 @@ async function omLivePush(row){
   return result;
 }
 
+let omLivePushChain = Promise.resolve();   // optical module saves go to the sheet one after another, in the background
 async function omLiveGenerate(){
   if(omLiveBusy) return;
   const msg = document.getElementById('omLiveMsg');
@@ -5187,7 +5188,10 @@ async function omLiveGenerate(){
   omLiveBusy = true; btn.disabled = true; btn.textContent = 'Generating\u2026';
   msg.textContent = '';
   try{
-    if(online) await omLiveEnsureHistory();
+    if(online){
+      if(!opticalHistoryPulled) await omLiveEnsureHistory();   // first serial of the session: full duplicate check first
+      else if(Date.now() - opticalHistoryPulledAt > OM_LIVE_RECHECK_MS) omLiveEnsureHistory().catch(() => {});   // later re-checks don't hold anyone up
+    }
     const {yy, ww} = isoWeekParts('');
     const serial = buildUniqueOpticalSerial(OPTICAL_PRODUCT_CODE + yy + ww);
     const row = {
@@ -5211,13 +5215,11 @@ async function omLiveGenerate(){
     omLiveRenderList();
     if(document.getElementById('omLiveAutoCopy').value === 'yes') omLiveCopy(serial, false);
     if(online){
-      try{
-        await omLivePush(row);
-        omLiveShow(row, 'ok');
-      }catch(e){
-        row.pushError = e.message;
-        omLiveShow(row, 'err');
-      }
+      omLivePushChain = omLivePushChain.then(async () => {
+        try{ await omLivePush(row); row.pushError = ''; if(omLiveRows[0] === row) omLiveShow(row, 'ok'); }
+        catch(e){ row.pushError = e.message; if(omLiveRows[0] === row) omLiveShow(row, 'err'); }
+        omLiveRenderList(); omLiveUpdateHistory();
+      });
     }else{
       row.pushError = 'no sheet connection';
       omLiveShow(row, 'err');
