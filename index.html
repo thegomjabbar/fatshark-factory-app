@@ -422,6 +422,9 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
   }
   .label .qr-block canvas, .label .qr-block img{display:block; margin:0 auto; width:auto; height:auto;}
   .gg-nosn{margin-top:6px;padding:3px 10px;font-size:11px;}
+  .gg-hold-banner{margin:10px 0;padding:10px 14px;border-radius:10px;font-size:14px;}
+  .gg-hold-banner.hold{background:#fff4e5;border:1px solid #f5b54a;color:#7a4a00;}
+  .gg-hold-banner.scrap{background:#fdecea;border:1px solid #e8a39b;color:#8a1c12;}
   .gg-ready-btn{background:none;border:0;padding:0;font:inherit;text-transform:none;letter-spacing:0;color:var(--accent,#7c3aed);text-decoration:underline;cursor:pointer;}
   .gg-ready-chip{display:inline-flex;align-items:center;gap:4px;background:var(--accent-soft,#f3effd);border-radius:6px;padding:2px 4px 2px 8px;margin:2px 0;font-size:12px;}
   .gg-ready-chip button{border:0;background:none;color:#b42318;cursor:pointer;font-size:12px;padding:0 4px;}
@@ -6499,6 +6502,29 @@ function ggCountsForOrder(label, sn){ const st = (String(label || '').match(/(GG
 // to go into its next unit, with its own parts (✕ to unlink), History, and Remove (scrapped / lost /
 // set aside -- recorded with initials and a reason, nothing deleted).
 // =====================================================================
+// GimbalHolds: Status Open = on hold, Scrapped = permanently out (Released = closed hold)
+function ggHoldStates(rows){
+  const st = {};
+  (rows || []).slice(1).forEach(r => { const sn = locCell(r[1]).toUpperCase(), s = locCell(r[7]); if(!sn) return;
+    if(s === 'Scrapped') st[sn] = {scrapped: true, reason: locCell(r[6]), by: locCell(r[8]) || locCell(r[4]), t: locDate(r[9]) || locDate(r[5])};
+    else if(s === 'Open' && !(st[sn] && st[sn].scrapped)) st[sn] = {hold: true, reason: locCell(r[6]), by: locCell(r[4]), t: locDate(r[5]), station: locCell(r[3])};
+    else if(s === 'Released' && st[sn] && st[sn].hold) delete st[sn]; });
+  return st;
+}
+async function ggSetStatus(sn, what, after){
+  const label = {hold: 'Put ' + sn + ' on hold.', release: 'Release the hold on ' + sn + '.', scrap: 'SCRAP ' + sn + '. This can\u2019t be undone.'}[what];
+  const who = (prompt(label + '\n\nYour initials:', (document.getElementById('ggPerson') || {}).value || '') || '').trim(); if(!who) return;
+  const why = (prompt(what === 'release' ? 'What was done? (optional)' : 'Why? (saved with the record)', '') || '').trim();
+  if(what !== 'release' && !why){ alert('A reason is needed.'); return; }
+  try{
+    const r = await sheetPost({action: 'gimbalSetStatus', serial: sn, what: what, person: who, reason: why});
+    if(r.status !== 'ok') throw new Error(r.message || 'Not saved.');
+    ggTabInvalidate('GimbalHolds', 'GimbalLog');
+    if(ggLocal){ ggLocal.blocked = ggLocal.blocked || {}; if(what === 'release') delete ggLocal.blocked[sn]; else ggLocal.blocked[sn] = true; }
+    if(what === 'scrap' && (r.parts || []).length) alert(sn + ' is scrapped.\n\nStill linked inside it: ' + r.parts.join(', ') + '.\nTo reuse any of them, unlink it under Linked parts.');
+    if(after) after();
+  }catch(e){ alert('Could not ' + what + ' ' + sn + ':\n\n' + e.message); }
+}
 let ggReadyLists = {}, ggReadyAct = {parentOf: {}, partsOf: {}}, ggReadyInto = {};
 function ggOpenReadyList(st){
   let ov = document.getElementById('ggReadyOverlay');
@@ -6552,6 +6578,27 @@ function ggOpenReadyList(st){
   }));
 }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-gg-ready]'); if(b){ e.preventDefault(); ggOpenReadyList(b.dataset.ggReady); } });
+// ---- units on hold (Line status "On hold" row): reason, who, when, Release, History ----
+let ggHeldLists = {};
+function ggOpenHoldList(st){
+  let ov = document.getElementById('ggReadyOverlay'); if(ov) ov.remove();
+  ov = document.createElement('div'); ov.id = 'ggReadyOverlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(20,14,40,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto;';
+  ov.addEventListener('click', e => { if(e.target === ov) ov.remove(); }); document.body.appendChild(ov);
+  const list = (ggHeldLists[st] || []).slice().sort((a, b) => (b.t || 0) - (a.t || 0));
+  ov.innerHTML = '<div class="panel" style="max-width:1050px;width:100%;margin:0;"><h2>' + locEsc(ggPartName(st)) + ' \u2014 on hold <span class="count">' + list.length + '</span><button class="secondary" id="btnGgHoldClose" style="float:right;padding:4px 12px;">Close</button></h2>' +
+    (list.length ? '<div class="tablewrap"><table><thead><tr><th>Serial</th><th>Reason</th><th>Put on hold</th><th>By</th><th>Was at</th><th></th></tr></thead><tbody>' +
+      list.map(h => '<tr data-hl-row="' + locEsc(h.sn) + '"><td><a href="#" class="loc-mono" data-hl-open="' + locEsc(h.sn) + '">' + locEsc(h.sn) + '</a></td><td>' + locEsc(h.reason || '') + '</td><td>' + (locFmt(h.t) || '') + '</td><td>' + locEsc(h.by || '') + '</td><td>' + locEsc(h.station || '') + '</td>' +
+        '<td style="white-space:nowrap;"><button class="accent" data-hl-release="' + locEsc(h.sn) + '" style="padding:4px 10px;">Release</button> <button class="secondary" data-hl-open="' + locEsc(h.sn) + '" style="padding:4px 10px;">History</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="hint">Nothing on hold.</div>') +
+    '<div class="hint" style="margin-top:8px;">Released units go straight back to where they were. To scrap one, open its History.</div></div>';
+  document.getElementById('btnGgHoldClose').addEventListener('click', () => ov.remove());
+  ov.querySelectorAll('[data-hl-open]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); ov.remove(); openLocate(a.dataset.hlOpen); }));
+  ov.querySelectorAll('[data-hl-release]').forEach(b => b.addEventListener('click', () => ggSetStatus(b.dataset.hlRelease, 'release', () => {
+    ggHeldLists[st] = (ggHeldLists[st] || []).filter(x => x.sn !== b.dataset.hlRelease);
+    const row = ov.querySelector('[data-hl-row="' + b.dataset.hlRelease + '"]'); if(row) row.remove(); ggRefreshStatus();
+  })));
+}
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-gg-held]'); if(b){ e.preventDefault(); ggOpenHoldList(b.dataset.ggHeld); } });
 
 // =====================================================================
 // LOCAL COPY OF THE GIMBAL LINE (like the headset / optical module serial lists): every part's last
@@ -6574,7 +6621,8 @@ function ggBuildLocal(logRows, linkRows){
 async function ggPullLocal(){   // full pull of GimbalLog + GimbalLinks
   if(ggLocalPulling) return ggLocalPulling;
   ggLocalPulling = (async () => {
-    try{ const [logRows, linkRows] = await Promise.all([ggTab('GimbalLog'), ggTab('GimbalLinks')]); ggBuildLocal(logRows, linkRows); }
+    try{ const [logRows, linkRows, holdRows] = await Promise.all([ggTab('GimbalLog'), ggTab('GimbalLinks'), ggTab('GimbalHolds')]); ggBuildLocal(logRows, linkRows);
+      ggLocal.blocked = {}; const hs = ggHoldStates(holdRows); Object.keys(hs).forEach(sn => { ggLocal.blocked[sn] = true; }); }
     catch(e){} finally{ ggLocalPulling = null; }
   })();
   return ggLocalPulling;
@@ -6590,7 +6638,7 @@ function ggLocalNote(sn, event, st){   // this computer's own scans, applied str
 function ggPredict(sn){
   if(!ggLocal || Date.now() - ggLocal.at > 10 * 60000) return null;
   let unit = sn, guard = 0; while(ggLocal.parentOf[unit] && guard++ < 6) unit = ggLocal.parentOf[unit];
-  if(!ggOurs(unit)) return null;
+  if(!ggOurs(unit) || (ggLocal.blocked && ggLocal.blocked[unit])) return null;   // held / scrapped: the sheet says why
   const st = ggStyleOf(unit), N = ggRoute(st).length, x = ggLocal.info[unit];
   if(!N || !x || !x.last || Date.now() - (x.t || 0) < 4000) return null;   // unknown, or scanned seconds ago
   const kit = ggKitFor(st);
@@ -6621,7 +6669,7 @@ function ggApplyInstant(sn, pr, person){
 function ggLocalReady(sn){   // finished all its stations and not inside anything, by the local copy
   if(!ggLocal) return false;
   const x = ggLocal.info[sn], N = ggRoute(ggStyleOf(sn)).length;
-  if(!x || !x.last || !N || ggLocal.parentOf[sn]) return false;
+  if(!x || !x.last || !N || ggLocal.parentOf[sn] || (ggLocal.blocked && ggLocal.blocked[sn])) return false;
   return (x.last.event === 'MoveOut' && x.last.st >= N) || (x.last.event === 'MoveIn' && x.last.st > N && x.maxDone >= N);
 }
 let ggLastUsedAt = 0;   // last time someone used the Gimbal Line on this computer
@@ -6658,13 +6706,19 @@ async function ggRefreshStatus(){
   if(!ggConfigLoaded) await ggLoadConfig();
   let logRows, sentRows, goalRows, linkRows;
   let serRows = [];
-  try{ [logRows, sentRows, goalRows, linkRows, serRows] = await Promise.all([ggTab('GimbalLog'), ggTab('GimbalSentToWH'), ggTab('GimbalGoals'), ggTab('GimbalLinks'), ggTab('GimbalSerials')]); }
+  let holdRows = [];
+  try{ [logRows, sentRows, goalRows, linkRows, serRows, holdRows] = await Promise.all([ggTab('GimbalLog'), ggTab('GimbalSentToWH'), ggTab('GimbalGoals'), ggTab('GimbalLinks'), ggTab('GimbalSerials'), ggTab('GimbalHolds')]); }
   catch(e){ document.getElementById('ggUpdated').textContent = 'could not load: ' + e.message; return; }
   const P = ggCfg.parent, act = ggActiveLinks(linkRows);
   ggBuildLocal(logRows, linkRows);
   const ev = logRows.slice(1).map(r => ({sn: locCell(r[1]).toUpperCase(), event: locCell(r[2]), person: locCell(r[3]) || '?', st: Number(stationNumberFromLabel(locCell(r[4])) || 0), t: locDate(r[5])}))
     .filter(e => e.sn && e.t && e.st).sort((a, b) => a.t - b.t);
   const latest = {}; ev.forEach(e => { latest[e.sn] = e; });
+  // held and scrapped units: out of every station / ready count; held ones get their own row
+  const holdSt = ggHoldStates(holdRows), heldList = {};
+  Object.keys(holdSt).forEach(sn => { if(holdSt[sn].scrapped){ delete latest[sn]; return; } const st = ggStyleOf(sn);
+    (heldList[st] = heldList[st] || []).push(Object.assign({sn: sn}, holdSt[sn])); delete latest[sn]; });
+  ggHeldLists = heldList;
   const now = Date.now(), weekAgo = now - 7 * 86400000, todayKey = localDayKeyLoc(new Date());
   const at = {}, waiting = {}, ready = {}, stuck = {}, readyList = {};
   ggStyles().forEach(st => { at[st] = {}; waiting[st] = {}; ready[st] = 0; stuck[st] = {}; readyList[st] = []; });
@@ -6718,7 +6772,8 @@ async function ggRefreshStatus(){
     const linkNote = st === P && n === ggCfg.linkStation ? ' <span class="hint">(parts are linked here)</span>' : '';
     return '<tr><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>' + n + ' ' + locEsc(nm) + linkNote + (n === ggRoute(st).length && st === P ? ' <span class="hint">(finished)</span>' : '') + '</td><td><b>' + here + '</b></td><td>' + (waiting[st][n] || 0) +
       '</td><td' + (stuck[st][n] ? ' class="gg-bad"' : '') + '>' + (stuck[st][n] || 0) + '</td><td>' + (d.length ? formatDuration(med(d)) : '\u2014') + '</td></tr>';
-  }).join('') + (st === P ? '<tr style="background:#ecfdf3;"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F4E6} Ready to ship</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + shipReady.length + '</b> ready</button>, finished and not shipped yet</td></tr>' : '') +
+  }).join('') + ((heldList[st] || []).length ? '<tr style="background:#fff4e5;"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u26A0 On hold</td><td colspan="4"><button class="gg-ready-btn" data-gg-held="' + st + '" title="Show the list"><b>' + heldList[st].length + '</b> on hold</button></td></tr>' : '') +
+    (st === P ? '<tr style="background:#ecfdf3;"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F4E6} Ready to ship</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + shipReady.length + '</b> ready</button>, finished and not shipped yet</td></tr>' : '') +
     (st !== P && intoOf[st] ? '<tr style="background:var(--accent-soft);"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F517} Ready to link</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + ready[st] + '</b> ready</button>, waiting to be linked into a ' + locEsc(intoOf[st]) + '</td></tr>' : '')).join('');
   const opKeys = Object.keys(opDur).sort();
   document.getElementById('ggOpBody').innerHTML = opKeys.length ? opKeys.map(k => {
@@ -6792,10 +6847,12 @@ document.addEventListener('keydown', e => {   // Enter or Esc closes it; the nex
   const q = document.getElementById('ggQuickLocate'); let typed = false;
   q.addEventListener('mouseenter', () => { q.placeholder = 'Scan or type a serial'; q.focus(); });
   q.addEventListener('mousemove', () => { if(document.activeElement !== q && !document.querySelector('.ps-overlay.open')) q.focus(); });
-  q.addEventListener('mouseleave', () => { if(!q.value.trim() && !typed){ q.blur(); document.getElementById('ggScanInput').focus(); } });
+  let clicked = false; q.addEventListener('mousedown', () => { clicked = true; });
+  q.addEventListener('mouseleave', () => { if(!q.value.trim() && !typed && !clicked){ q.blur(); document.getElementById('ggScanInput').focus(); } });
   q.addEventListener('focus', () => { q.placeholder = 'Scan or type a serial'; });
   q.addEventListener('blur', () => { if(!q.value.trim()){ q.placeholder = 'Unit history'; typed = false; } });
-  const go = sn => { q.value = ''; typed = false; q.blur(); q.placeholder = 'Unit history'; openLocate(sn); };
+  const go = sn => { q.value = ''; typed = false; clicked = false; q.blur(); q.placeholder = 'Unit history'; openLocate(sn); };
+  q.addEventListener('blur', () => { if(!q.value.trim()) clicked = false; });
   q.addEventListener('input', () => { typed = true; const v = q.value.trim().toUpperCase().replace(/\s+/g, ''); if(FULL_SERIAL_RE.test(v)) go(v); });
   q.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); const v = q.value.trim(); if(v) go(v); } });
 })();
@@ -7775,7 +7832,8 @@ async function runGimbalLocate(serial, withParts, revalidated){
   ggLocateCurrent = serial;
   try{
     if(!ggConfigLoaded) await ggLoadConfig();
-    const [ggSerials, ggSent, ggLinks] = await Promise.all([locateTab('ggSerials'), ggTab('GimbalSentToWH', FRESH), ggTab('GimbalLinks', FRESH)]);
+    const [ggSerials, ggSent, ggLinks, ggHoldRows] = await Promise.all([locateTab('ggSerials'), ggTab('GimbalSentToWH', FRESH), ggTab('GimbalLinks', FRESH), ggTab('GimbalHolds', FRESH)]);
+    const hstate = ggHoldStates(ggHoldRows)[serial];
     const logCopy = ggTabAge('GimbalLog') < FRESH ? ggTabCache.GimbalLog.rows : null;
     const seenAt = {links: ggLinks.length, sent: ggSent.length, log: logCopy ? logCopy.length : -1};
     const act = ggActiveLinks(ggLinks);
@@ -7839,7 +7897,11 @@ async function runGimbalLocate(serial, withParts, revalidated){
     out.innerHTML =
       '<div class="panel"><h2>' + locEsc(ggCfg.names[style] || 'Gimbal') + ' ' + locEsc(serial) + '</h2>' +
         '<div class="loc-status"><span class="dot" style="background:' + status.c + ';"></span><div><div class="big">' + locEsc(status.big) + '</div><div class="sub">' + locEsc(status.sub) + '</div></div></div>' +
-        '<div class="loc-facts">' + facts.map(f => '<div class="loc-fact"><div class="k">' + f[0] + '</div><div class="v' + (f[2] ? ' mono' : '') + '">' + f[1] + '</div></div>').join('') + '</div></div>' +
+        (hstate ? '<div class="gg-hold-banner ' + (hstate.scrapped ? 'scrap' : 'hold') + '"><b>' + (hstate.scrapped ? 'SCRAPPED' : 'ON HOLD') + '</b> \u2014 ' + locEsc(hstate.reason || 'no reason given') +
+          ' <span class="hint">(' + locEsc(hstate.by || '?') + (hstate.t ? ', ' + locFmt(hstate.t) : '') + ')</span></div>' : '') +
+        '<div class="loc-facts">' + facts.map(f => '<div class="loc-fact"><div class="k">' + f[0] + '</div><div class="v' + (f[2] ? ' mono' : '') + '">' + f[1] + '</div></div>').join('') + '</div>' +
+        (ship || (hstate && hstate.scrapped) ? '' : '<div class="btnrow" style="margin-top:10px;">' + (hstate && hstate.hold ? '<button class="accent" data-gg-status="release">Release hold</button>' : '<button class="secondary" data-gg-status="hold">Put on hold</button>') +
+          '<button class="secondary" data-gg-status="scrap" style="color:#b42318;">Scrap</button></div>') + '</div>' +
       (isParent ? '<div class="panel"><h2>Linked parts <span class="count">' + parts.length + '</span></h2>' + (parts.length ? '<div class="tablewrap"><table><thead><tr><th>Part</th><th>Serial</th><th>Linked</th><th>By</th>' + (ship ? '' : '<th></th>') + '</tr></thead><tbody>' +
         parts.map(pt => '<tr><td>' + locEsc(ggPartName(pt.style)) + '</td><td>' + link(pt.sn) + '</td><td>' + (locFmt(pt.t) || '') + '</td><td>' + locEsc(pt.by || '') + '</td>' +
           (ship ? '' : '<td><button class="secondary" data-gg-unlink="' + locEsc(pt.linkId) + '" data-gg-unlink-sn="' + locEsc(pt.sn) + '" style="padding:4px 10px;">Unlink</button></td>') + '</tr>').join('') + '</tbody></table></div>' : '<div class="hint">No parts linked yet.</div>') +
@@ -7860,6 +7922,8 @@ async function runGimbalLocate(serial, withParts, revalidated){
         if(changed && ggLocateCurrent === serial && document.getElementById('locResult') && document.getElementById('locResult').innerHTML) runGimbalLocate(serial, withParts, true);
       }).catch(() => {});
     }
+    // hold / release / scrap this unit
+    document.querySelectorAll('[data-gg-status]').forEach(b => b.addEventListener('click', () => ggSetStatus(serial, b.dataset.ggStatus, () => runGimbalLocate(serial, withParts))));
     // unlink a part (any stage, with initials and a reason)
     document.querySelectorAll('[data-gg-unlink]').forEach(b => b.addEventListener('click', async () => {
       const part = b.dataset.ggUnlinkSn;
