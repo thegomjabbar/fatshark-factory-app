@@ -6971,7 +6971,9 @@ async function ggKitLinkAll(auto){
   document.getElementById('ggMsg').innerHTML = '<b>Linking ' + parts.map(x => locEsc(x.sn)).join(', ') + ' into ' + locEsc(ggKitParent) + '\u2026</b>';
   try{
     const person = document.getElementById('ggPerson').value.trim();
-    const r = await sheetPost({action: 'gimbalLinkParts', parent: ggKitParent, parts: parts, person: person, signIn: ggKitPendingSignIn === ggKitParent});
+    // Always ask for the sign-in: the sheet only signs the unit in when it is about to enter its linking
+    // station (never anywhere else), so a C scanned once is linked AND signed in, however the form was opened.
+    const r = await sheetPost({action: 'gimbalLinkParts', parent: ggKitParent, parts: parts, person: person, signIn: true});
     if(r.status === 'ok'){
       const unit = ggKitParent, stName = r.stationName || ggRoute(ggStyleOf(unit))[(ggKitFor(ggStyleOf(unit)) || {linkStation: 1}).linkStation - 1] || 'the station';
       // the form shows the parts as linked straight from the reply (no reload)
