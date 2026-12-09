@@ -1656,6 +1656,8 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
       <label class="field"><span id="ggScanLabel">Scan or type a gimbal serial number, then press Enter</span><input type="text" id="ggScanInput" placeholder="Scan here…" autocomplete="off"></label>
       <div class="btnrow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <button class="secondary" id="btnGgStationRefresh">Refresh station status</button>
+        <button class="secondary" id="btnGgHold" title="Put the last scanned unit on hold (or any serial)">Put on hold</button>
+        <button class="secondary" id="btnGgScrap" style="color:#b42318;" title="Scrap the last scanned unit (or any serial)">Scrap</button>
         <label class="quick-loc" title="Hover, then scan or type a serial to see its history">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
           <input type="text" id="ggQuickLocate" placeholder="Unit history" autocomplete="off" spellcheck="false">
@@ -6521,6 +6523,7 @@ async function ggSetStatus(sn, what, after){
     if(r.status !== 'ok') throw new Error(r.message || 'Not saved.');
     ggTabInvalidate('GimbalHolds', 'GimbalLog');
     if(ggLocal){ ggLocal.blocked = ggLocal.blocked || {}; if(what === 'release') delete ggLocal.blocked[sn]; else ggLocal.blocked[sn] = true; }
+    if(typeof ggHoldHere !== 'undefined') ggHoldHere[sn] = what !== 'release';
     if(what === 'scrap' && (r.parts || []).length) alert(sn + ' is scrapped.\n\nStill linked inside it: ' + r.parts.join(', ') + '.\nTo reuse any of them, unlink it under Linked parts.');
     if(after) after();
   }catch(e){ alert('Could not ' + what + ' ' + sn + ':\n\n' + e.message); }
@@ -6578,6 +6581,49 @@ function ggOpenReadyList(st){
   }));
 }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-gg-ready]'); if(b){ e.preventDefault(); ggOpenReadyList(b.dataset.ggReady); } });
+// ---- serials behind each station number (Signed in now / Waiting to start / Stuck over 24h) ----
+let ggWaitLists = {}, ggAtLists = {};
+function ggStCount(v, st, n, kind){ return v ? '<button class="gg-ready-btn" data-gg-st="' + st + '|' + n + '|' + kind + '" title="Show the serials"><b>' + v + '</b></button>' : '0'; }
+function ggOpenStationList(st, n, kind){
+  let ov = document.getElementById('ggReadyOverlay'); if(ov) ov.remove();
+  ov = document.createElement('div'); ov.id = 'ggReadyOverlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(20,14,40,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto;';
+  ov.addEventListener('click', e => { if(e.target === ov) ov.remove(); }); document.body.appendChild(ov);
+  const N = ggRoute(st).length, name = ggStationName(n, st), now = Date.now();
+  let list = kind === 'wait' ? ((ggWaitLists[st] || {})[n] || []) : ((ggAtLists[st] || {})[n] || []);
+  if(kind === 'stuck') list = list.filter(e => now - e.t > 24 * 3600000);
+  list = list.slice().sort((a, b) => (a.t || 0) - (b.t || 0));   // oldest first
+  const title = {in: 'signed in at ' + name, wait: 'waiting to start ' + name, stuck: 'stuck over 24h at ' + name}[kind];
+  const nextLabel = kind === 'wait' ? 'Sign into ' + ggStationName(n, st) : 'Sign out of ' + name + (n === N ? ' (finish)' : '');
+  const since = kind === 'wait' ? 'Signed out of ' + ggStationName(n - 1, st) : 'Signed in';
+  const parts = sn => ((ggReadyAct.partsOf || {})[sn] || []).map(p => '<span class="gg-ready-chip">' + locEsc(ggPartName(p.style)) + ' <span class="loc-mono">' + locEsc(p.sn) + '</span></span>').join(' ');
+  ov.innerHTML = '<div class="panel" style="max-width:1100px;width:100%;margin:0;"><h2>' + locEsc(ggPartName(st)) + ' \u2014 ' + locEsc(title) + ' <span class="count">' + list.length + '</span><button class="secondary" id="btnGgStClose" style="float:right;padding:4px 12px;">Close</button></h2>' +
+    (list.length ? '<div class="tablewrap"><table><thead><tr><th>Serial</th><th>' + since + '</th><th>For</th><th>By</th><th>Parts inside</th><th></th></tr></thead><tbody>' +
+      list.map(e => '<tr data-sl-row="' + locEsc(e.sn) + '"><td><a href="#" class="loc-mono" data-sl-open="' + locEsc(e.sn) + '">' + locEsc(e.sn) + '</a></td><td>' + (locFmt(e.t) || '') + '</td><td' + (now - e.t > 24 * 3600000 ? ' class="gg-bad"' : '') + '>' + (e.t ? formatDuration(now - e.t) : '') + '</td><td>' + locEsc(e.person || '') + '</td><td>' + (parts(e.sn) || '<span class="hint">\u2014</span>') + '</td>' +
+        '<td style="white-space:nowrap;"><button class="accent" data-sl-move="' + locEsc(e.sn) + '" style="padding:4px 10px;">' + locEsc(nextLabel) + '</button> <button class="secondary" data-sl-hold="' + locEsc(e.sn) + '" style="padding:4px 10px;">Hold</button> <button class="secondary" data-sl-open="' + locEsc(e.sn) + '" style="padding:4px 10px;">History</button></td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="hint">Nothing here.</div>') +
+    '<div class="hint" id="ggStMsg" style="margin-top:8px;">Oldest first. <b>' + locEsc(nextLabel) + '</b> does exactly what the next scan of that unit would do, with the same checks, recorded with your initials \u2014 for a unit that wasn\u2019t scanned and isn\u2019t to hand. Units that left the building: use Hold, or Scrap from History.</div></div>';
+  document.getElementById('btnGgStClose').addEventListener('click', () => ov.remove());
+  const msg = document.getElementById('ggStMsg');
+  ov.querySelectorAll('[data-sl-open]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); ov.remove(); openLocate(a.dataset.slOpen); }));
+  ov.querySelectorAll('[data-sl-hold]').forEach(b => b.addEventListener('click', () => ggSetStatus(b.dataset.slHold, 'hold', () => { const r = ov.querySelector('[data-sl-row="' + b.dataset.slHold + '"]'); if(r) r.remove(); ggRefreshStatus(); })));
+  ov.querySelectorAll('[data-sl-move]').forEach(b => b.addEventListener('click', async () => {
+    const sn = b.dataset.slMove;
+    const who = (prompt(nextLabel + ': ' + sn + ' (moved by hand, without scanning).\n\nYour initials:', (document.getElementById('ggPerson') || {}).value || '') || '').trim(); if(!who) return;
+    b.disabled = true; b.textContent = 'Moving\u2026';
+    try{
+      const r = await sheetPost({action: 'gimbalScanAction', serial: sn, autoMode: true, person: who, expectSerial: sn,
+        expectEvent: kind === 'wait' ? 'MoveIn' : 'MoveOut', expectStation: n});
+      if(r.status !== 'ok') throw new Error(r.message || (r.reason === 'linkFirst' ? sn + ' takes its parts at this station: scan it at the station, or link them from its History.' : r.reason === 'dwell' ? 'It was moved a few seconds ago.' : 'Not moved.'));
+      if(typeof ggLocalNote === 'function') ggLocalNote(sn, r.event, Number(r.targetStation));
+      ggTabInvalidate('GimbalLog');
+      const row = ov.querySelector('[data-sl-row="' + sn + '"]'); if(row) row.remove();
+      msg.innerHTML = '<b style="color:#1d7a3f;">\u2713 ' + locEsc(sn) + ' ' + (r.event === 'MoveIn' ? 'signed into ' : 'signed out of ') + locEsc(r.stationName || ggStationName(Number(r.targetStation), st)) + ' by ' + locEsc(who) + '.</b>';
+      ggRefreshStatus();
+    }catch(e){ alert('Could not move ' + sn + ':\n\n' + e.message); b.disabled = false; b.textContent = nextLabel; }
+  }));
+}
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-gg-st]'); if(b){ e.preventDefault(); const [st, n, k] = b.dataset.ggSt.split('|'); ggOpenStationList(st, Number(n), k); } });
 // ---- units on hold (Line status "On hold" row): reason, who, when, Release, History ----
 let ggHeldLists = {};
 function ggOpenHoldList(st){
@@ -6622,7 +6668,8 @@ async function ggPullLocal(){   // full pull of GimbalLog + GimbalLinks
   if(ggLocalPulling) return ggLocalPulling;
   ggLocalPulling = (async () => {
     try{ const [logRows, linkRows, holdRows] = await Promise.all([ggTab('GimbalLog'), ggTab('GimbalLinks'), ggTab('GimbalHolds')]); ggBuildLocal(logRows, linkRows);
-      ggLocal.blocked = {}; const hs = ggHoldStates(holdRows); Object.keys(hs).forEach(sn => { ggLocal.blocked[sn] = true; }); }
+      ggLocal.blocked = {}; const hs = ggHoldStates(holdRows); Object.keys(hs).forEach(sn => { ggLocal.blocked[sn] = true; });
+      Object.keys(ggHoldHere).forEach(sn => { if(!!hs[sn] === ggHoldHere[sn]) delete ggHoldHere[sn]; }); if(typeof ggUpdateHoldBtn === 'function') ggUpdateHoldBtn(); }
     catch(e){} finally{ ggLocalPulling = null; }
   })();
   return ggLocalPulling;
@@ -6722,6 +6769,7 @@ async function ggRefreshStatus(){
   const now = Date.now(), weekAgo = now - 7 * 86400000, todayKey = localDayKeyLoc(new Date());
   const at = {}, waiting = {}, ready = {}, stuck = {}, readyList = {};
   ggStyles().forEach(st => { at[st] = {}; waiting[st] = {}; ready[st] = 0; stuck[st] = {}; readyList[st] = []; });
+  ggWaitLists = {}; ggAtLists = at;
   // what each part goes into: the parent (D) or any part that takes it (A into B ...)
   const intoOf = {}; ggStyles().forEach(st => { if(st !== P && ggCfg.needs[st]) intoOf[st] = ggCfg.names[P] || P; });
   Object.keys(ggCfg.kits || {}).forEach(k => Object.keys((ggCfg.kits[k] || {}).needs || {}).forEach(st => { if((ggCfg.kits[k].needs[st] || 0) > 0) intoOf[st] = ggCfg.names[k] || k; }));
@@ -6733,7 +6781,7 @@ async function ggRefreshStatus(){
     if(!at[st] || act.parentOf[e.sn]) return;   // a linked part lives inside its parent
     if(e.event === 'MoveIn' && e.st > route.length){ if(st !== P) addReady(st, e); else shipReady.push(e); }   // signed in at a removed station: already finished
     else if(e.event === 'MoveIn'){ (at[st][e.st] = at[st][e.st] || []).push(e); if(now - e.t > 24 * 3600000) stuck[st][e.st] = (stuck[st][e.st] || 0) + 1; }
-    else if(e.event === 'MoveOut' && e.st < route.length) waiting[st][e.st + 1] = (waiting[st][e.st + 1] || 0) + 1;
+    else if(e.event === 'MoveOut' && e.st < route.length){ waiting[st][e.st + 1] = (waiting[st][e.st + 1] || 0) + 1; ((ggWaitLists[st] = ggWaitLists[st] || {})[e.st + 1] = ggWaitLists[st][e.st + 1] || []).push(e); }
     else if(e.event === 'MoveOut' && st !== P) addReady(st, e);
     else if(e.event === 'MoveOut' && st === P) shipReady.push(e);   // finished parent: ready to ship (shipped ones taken out below)
   });
@@ -6770,8 +6818,8 @@ async function ggRefreshStatus(){
   document.getElementById('ggStationBody').innerHTML = ggStyles().map(st => ggRoute(st).map((nm, i) => {
     const n = i + 1, d = dur[st + '|' + n] || [], here = (at[st][n] || []).length;
     const linkNote = st === P && n === ggCfg.linkStation ? ' <span class="hint">(parts are linked here)</span>' : '';
-    return '<tr><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>' + n + ' ' + locEsc(nm) + linkNote + (n === ggRoute(st).length && st === P ? ' <span class="hint">(finished)</span>' : '') + '</td><td><b>' + here + '</b></td><td>' + (waiting[st][n] || 0) +
-      '</td><td' + (stuck[st][n] ? ' class="gg-bad"' : '') + '>' + (stuck[st][n] || 0) + '</td><td>' + (d.length ? formatDuration(med(d)) : '\u2014') + '</td></tr>';
+    return '<tr><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>' + n + ' ' + locEsc(nm) + linkNote + (n === ggRoute(st).length && st === P ? ' <span class="hint">(finished)</span>' : '') + '</td><td>' + ggStCount(here, st, n, 'in') + '</td><td>' + ggStCount(waiting[st][n] || 0, st, n, 'wait') +
+      '</td><td' + (stuck[st][n] ? ' class="gg-bad"' : '') + '>' + ggStCount(stuck[st][n] || 0, st, n, 'stuck') + '</td><td>' + (d.length ? formatDuration(med(d)) : '\u2014') + '</td></tr>';
   }).join('') + ((heldList[st] || []).length ? '<tr style="background:#fff4e5;"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u26A0 On hold</td><td colspan="4"><button class="gg-ready-btn" data-gg-held="' + st + '" title="Show the list"><b>' + heldList[st].length + '</b> on hold</button></td></tr>' : '') +
     (st === P ? '<tr style="background:#ecfdf3;"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F4E6} Ready to ship</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + shipReady.length + '</b> ready</button>, finished and not shipped yet</td></tr>' : '') +
     (st !== P && intoOf[st] ? '<tr style="background:var(--accent-soft);"><td><b>' + locEsc(ggPartName(st)) + '</b></td><td>\u{1F517} Ready to link</td><td colspan="4"><button class="gg-ready-btn" data-gg-ready="' + st + '" title="Show the list"><b>' + ready[st] + '</b> ready</button>, waiting to be linked into a ' + locEsc(intoOf[st]) + '</td></tr>' : '')).join('');
@@ -6825,6 +6873,29 @@ function ggRenderChips(){
 }
 document.getElementById('ggPartRow').addEventListener('click', e => { const b = e.target.closest('[data-ggpart]'); if(!b) return; ggPart = b.getAttribute('data-ggpart'); ggSelected = 1; ggRenderChips(); document.getElementById('ggScanInput').focus(); });
 document.getElementById('ggStationRow').addEventListener('click', e => { const b = e.target.closest('[data-ggstation]'); if(!b) return; ggSelected = Number(b.getAttribute('data-ggstation')); ggRenderChips(); document.getElementById('ggScanInput').focus(); });
+// ---- Put on hold / Release hold / Scrap, right on Sign in / out (like the headset page) ----
+// Acts on the last unit scanned here (the unit a scanned part is inside); asks for any serial otherwise.
+let ggHoldTarget = '';
+const ggHoldHere = {};   // holds / releases made on this computer (true / false), until the sheet catches up
+function ggIsBlocked(sn){ if(sn in ggHoldHere) return ggHoldHere[sn]; return !!(ggLocal && ggLocal.blocked && ggLocal.blocked[sn]); }
+function ggUpdateHoldBtn(){
+  const b = document.getElementById('btnGgHold'); if(!b) return;
+  const held = ggHoldTarget && ggIsBlocked(ggHoldTarget);
+  b.textContent = held ? 'Release hold' : 'Put on hold'; b.classList.toggle('accent', !!held); b.classList.toggle('secondary', !held);
+  b.title = ggHoldTarget ? (held ? ggHoldTarget + ' is on hold' : 'Put ' + ggHoldTarget + ' on hold') : 'Put a unit on hold';
+}
+async function ggHoldButton(what){
+  const sn = (prompt((what === 'scrap' ? 'Scrap' : what === 'release' ? 'Release the hold on' : 'Put on hold') + ': which serial? (scan or type; the last unit scanned here is filled in)', ggHoldTarget || '') || '').trim().toUpperCase();
+  if(!sn) return;
+  await ggSetStatus(sn, what, () => {
+    ggHoldTarget = sn; ggUpdateHoldBtn();
+    document.getElementById('ggMsg').innerHTML = '<b style="color:' + (what === 'release' ? '#1d7a3f' : '#b42318') + ';">' + locEsc(sn) + (what === 'hold' ? ' is ON HOLD.' : what === 'release' ? ' released: scan it as normal.' : ' is SCRAPPED.') + '</b>';
+    if(typeof ggRefreshStatus === 'function') ggRefreshStatus();
+  });
+  document.getElementById('ggScanInput').focus();
+}
+document.getElementById('btnGgHold').addEventListener('click', () => ggHoldButton(ggHoldTarget && ggIsBlocked(ggHoldTarget) ? 'release' : 'hold'));
+document.getElementById('btnGgScrap').addEventListener('click', () => ggHoldButton('scrap'));
 document.getElementById('btnGgStationRefresh').addEventListener('click', async () => { await ggRefreshStatus(); document.getElementById('ggScanInput').focus(); });
 // ---------- big, readable pop-up for anything that isn't a plain success ----------
 function ggPopup(html, kind){
@@ -7034,6 +7105,7 @@ async function ggScan(raw){
   const person = document.getElementById('ggPerson').value.trim();
   if(!sn) return;
   if(!person){ msg.innerHTML = '<span class="gg-bad">Enter your initials first.</span>'; document.getElementById('ggPerson').focus(); return; }
+  if(GG_SERIAL_RE.test(sn)){ ggHoldTarget = (ggLocal && ggLocal.parentOf[sn]) || sn; ggUpdateHoldBtn(); }
   if(/^(H2[B-F]|CMA)\d{4}/.test(sn)){ msg.innerHTML = '<span class="gg-bad">' + locEsc(sn) + ' is a headset or optical module serial. Headsets are scanned on Headset Line \u2192 Sign In / Out.</span>'; return; }
   ggPopupClose();
   // while a parent's link form is open, scanning a part puts it in the form (supplier serials included)
