@@ -84,7 +84,7 @@ ol.steps>li::before{content:counter(s);width:34px;height:34px;border-radius:50%;
 <script>
 const $ = s => document.querySelector(s);
 const base = location.href.replace(/[#?].*$/, '').replace(/[^/]*$/, '');
-const DEFAULT = '192.168.1.214:8080';
+const DEFAULT = '192.168.68.216:8080';
 const store = { get(k){ try{ return localStorage.getItem(k); }catch{ return null; } }, set(k, v){ try{ localStorage.setItem(k, v); }catch{} } };
 function clean(a){ a = (a || '').trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if(a && !/:\d+$/.test(a)) a += ':8080'; return a || DEFAULT; }
 function setAddr(a){ a = clean(a); $('#addr').value = a; $('#open').href = 'http://' + a + '/';
